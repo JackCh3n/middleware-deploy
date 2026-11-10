@@ -1,0 +1,6 @@
+# 测试机专用：宿主机 80/443 被系统 nginx 占用，用 !override 整体替换端口映射到 8080
+# （不修改交付的 docker-compose.yml；ports 列表的默认合并行为是追加，必须用 !override 才能替换）
+services:
+  nginx-web:
+    ports: !override
+      - "8080:80"

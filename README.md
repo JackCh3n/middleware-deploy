@@ -15,7 +15,9 @@ middleware-deploy/
 │   ├── port-plan.md           # 全中间件端口规划与防火墙放行清单
 │   ├── arm-offline-deploy.md  # 信创/离线（ARM64 麒麟）部署指南：静态 Docker + 镜像离线导入
 │   ├── memcached-test-report.md      # Memcached x86 真机测试报告（10.24.36.108）
-│   └── memcached-arm-test-report.md  # Memcached ARM64 真机测试报告（10.192.135.51 麒麟 V10）
+│   ├── memcached-arm-test-report.md  # Memcached ARM64 真机测试报告（10.192.135.51 麒麟 V10）
+│   ├── orchestration-test-report.md  # Redis/Nginx/MySQL/Oracle 编排形态真机测试报告（108 + 日本）
+│   └── oracle-aliyun-image-test.md   # 阿里云 lhrbest Oracle 19c 镜像 108 实测报告（含 cgroup v2 绕过）
 ├── common/
 │   └── install-docker.sh      # 公共前置：Docker Engine + Compose 插件一键安装
 ├── redis/                     # Redis：单机 / Docker / 主从+哨兵 / 3主3从 Cluster
@@ -122,3 +124,6 @@ cd nginx/03-ha-keepalived && bash install-ha.sh master 192.168.10.100 eth0   # �
 | 1.3.1 | 2026-10-30 | 新增 memcached 108 测试机测试报告（docs/memcached-test-report.md） |
 | 1.4 | 2026-10-30 | 新增 ARM64 真机验证：麒麟 V10 aarch64（Kunpeng-920 / 64KB 页 / cgroup v1 / 无外网）上 Memcached 02-docker 与 03-cluster 全项通过；补充构建与镜像要点 |
 | 1.4.1 | 2026-10-30 | 文档：新增 docs/arm-offline-deploy.md（信创离线部署指南：静态 Docker 28.5.1 + Compose V2、arm64 镜像 save/load、buildx 跨架构构建 twemproxy）与 docs/memcached-arm-test-report.md |
+| 1.5 | 2026-10-31 | 编排形态真机验证：Redis（02/03/04 含故障转移）、Nginx（02）、MySQL（02/03 主从）、Oracle（01，23ai Free 23.26.3.0.0）在 108 + 日本双机全部通过；新增 docs/orchestration-test-report.md |
+| 1.5.1 | 2026-10-31 | 修复 MySQL 编排两个真机 bug：从库 my.cnf 移除 super_read_only（阻断镜像初始化）；deploy 前 chmod 644 conf/*.my.cnf（MySQL 忽略全局可写配置）；Oracle 01-docker README 记录 EM Express 5500 默认不启用及开启方法 |
+| 1.6 | 2026-11-04 | 阿里云 lhrbest Oracle 19c 镜像 108 实测通过（19.0.0.0.0，CDB+PDB、监听、CRUD、SYSDBA 远程登录）；文档化 cgroup v2 下 systemd 冻结与手工建库绕过方案；新增 docs/oracle-aliyun-image-test.md |
