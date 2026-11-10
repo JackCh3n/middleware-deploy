@@ -1,0 +1,49 @@
+# =============================================================================
+# 从库 1 配置（挂载至 /etc/mysql/conf.d/slave1.my.cnf）
+# server-id 全集群唯一：master=1，slave1=2，slave2=3
+# 说明：read_only/super_read_only 不影响复制线程回放（复制线程在只读豁免清单内），
+#       也不会阻断 mysql:8.0 镜像首次初始化（账户管理语句与时区表写入均在豁免清单内）
+# =============================================================================
+
+[mysqld]
+# ------------------------------ 复制核心 ------------------------------
+server-id                       = 2
+relay_log                       = relay-bin      # 中继日志前缀（IO 线程落盘、SQL 线程回放）
+read_only                       = ON             # 普通账号只读，防止误写从库
+super_read_only                 = ON             # 连 SUPER 账号也只读，双保险
+relay_log_recovery              = ON             # 容器崩溃重启后自动重建 relay log，配合 GTID 自动补拉缺失事件
+
+# ------------------------------ GTID（与主库保持一致） ------------------------------
+gtid_mode                       = ON
+enforce_gtid_consistency        = ON
+
+# ------------------------------ 并行复制 ------------------------------
+replica_parallel_workers        = 4              # SQL(applier) 线程并行回放，缓解主从延迟
+                                                # replica_parallel_type 默认 LOGICAL_CLOCK 即可配合
+
+# ------------------------------ 字符集 ------------------------------
+character-set-server            = utf8mb4
+collation-server                = utf8mb4_general_ci
+
+# ------------------------------ 连接与包 ------------------------------
+max_connections                 = 2000
+max_allowed_packet              = 64M
+
+# ------------------------------ 慢查询日志 ------------------------------
+slow_query_log                  = 1
+long_query_time                 = 2
+log_timestamps                  = SYSTEM
+
+# =============================================================================
+# 半同步复制从库侧（可选增强，默认保持异步；以下为开启方法，按需在本从库执行）
+# -----------------------------------------------------------------------------
+#   INSTALL PLUGIN rpl_semi_sync_replica SONAME 'semisync_replica.so';
+#   SET GLOBAL rpl_semi_sync_replica_enabled = 1;
+#   STOP REPLICA IO_THREAD;                     -- 半同步需重启 IO 线程向主库注册
+#   START REPLICA IO_THREAD;
+#
+# 持久化方式一：改为 SET PERSIST（自动写入 mysqld-auto.cnf，重启生效）
+# 持久化方式二：取消下两行注释写入本文件 [mysqld] 段
+# plugin-load-add                = "semisync_replica.so"
+# rpl_semi_sync_replica_enabled  = 1
+# =============================================================================

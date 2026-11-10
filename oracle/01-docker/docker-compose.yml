@@ -1,0 +1,32 @@
+# =============================================================================
+# Oracle Database 23ai Free（gvenzl 社区镜像，开发/测试推荐）
+# 许可：23ai Free 为 Oracle 官方免费发行版；生产正式库请使用 02/03 的商业版本方案
+# 使用：先修改下方密码（默认 ChangeMe_123 必须修改），再 docker compose up -d
+# =============================================================================
+services:
+  oracle-free:
+    image: gvenzl/oracle-free:23-slim
+    container_name: oracle-free
+    restart: unless-stopped
+    ports:
+      - "1521:1521"   # TNS 监听（JDBC / SQL*Plus 客户端连接）
+      - "5500:5500"   # EM Express（HTTPS 管理控制台）
+    environment:
+      # 密码统一在顶部集中修改：以下默认值 ChangeMe_123 必须修改
+      ORACLE_PASSWORD: "ChangeMe_123"     # SYS/SYSTEM/PDBADMIN 密码
+      APP_USER: "appuser"                 # 自动创建的应用用户（位于 FREEPDB1）
+      APP_USER_PASSWORD: "ChangeMe_123"   # 应用用户密码
+    volumes:
+      - oracle-data:/opt/oracle/oradata   # 数据文件持久化（named volume）
+    shm_size: 2gb                         # 共享内存，Oracle 要求不小于 2GB
+    healthcheck:
+      # gvenzl 镜像内置 healthcheck.sh 脚本；若所用镜像版本无该脚本，可整段删除
+      test: ["CMD", "healthcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
+
+volumes:
+  oracle-data:
+    name: oracle-data

@@ -1,0 +1,53 @@
+# =============================================================================
+# EMQX 单机 Docker 部署（Compose V2）
+#
+# 使用方法：
+#   1. 修改下方 EMQX_DASHBOARD__DEFAULT_PASSWORD（示例值 ChangeMe_123，必须修改）
+#   2. docker compose up -d
+#   3. 浏览器访问 http://<宿主机IP>:18083（账号 admin / 上面设置的密码，首次登录强制改密）
+#
+# 常用命令：
+#   docker compose ps            # 查看状态（STATUS 为 healthy 即正常）
+#   docker compose logs -f emqx  # 查看日志
+#   docker compose down          # 停止并删除容器（保留数据卷）
+#   docker exec emqx emqx ctl status   # 命令行确认节点运行状态
+# =============================================================================
+
+services:
+  emqx:
+    image: emqx/emqx:5.8.3            # 固定版本 tag，禁止使用 latest
+    container_name: emqx              # 固定容器名
+    restart: unless-stopped           # 异常退出自动拉起
+    ports:
+      - "1883:1883"                   # MQTT/TCP
+      - "8883:8883"                   # MQTT over TLS
+      - "8083:8083"                   # MQTT over WebSocket
+      - "8084:8084"                   # MQTT over WSS
+      - "18083:18083"                 # Dashboard 管理控制台
+    environment:
+      # Dashboard 管理员账号（【必须修改】EMQX_DASHBOARD__DEFAULT_PASSWORD 后再部署）
+      EMQX_DASHBOARD__DEFAULT_USERNAME: "admin"
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: "ChangeMe_123"
+    volumes:
+      - emqx-data:/opt/emqx/data      # 节点数据（Dashboard 用户、保留消息等，务必持久化）
+      - emqx-log:/opt/emqx/log        # 运行日志
+    networks:
+      - emqx-net
+    healthcheck:
+      # 与官方镜像一致的存活检测：节点正常运行时命令返回 0
+      test: ["CMD-SHELL", "emqx ctl status"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+networks:
+  emqx-net:
+    name: emqx-net
+    driver: bridge
+
+volumes:
+  emqx-data:
+    name: emqx-data
+  emqx-log:
+    name: emqx-log

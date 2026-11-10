@@ -1,0 +1,36 @@
+# =============================================================================
+# Redis 单容器部署（Compose V2）
+# 使用：docker compose up -d
+# 注意：environment.REDIS_PASS 必须与 conf/redis.conf 中 requirepass 保持一致，
+#       healthcheck 通过容器内 $REDIS_PASS 环境变量执行认证 ping
+# =============================================================================
+services:
+  redis:
+    image: redis:7.2
+    container_name: redis-standalone
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    environment:
+      # 访问密码（必须修改！且必须与 conf/redis.conf 的 requirepass 一致）
+      REDIS_PASS: "ChangeMe_123"
+    volumes:
+      - redis-data:/data
+      - ./conf/redis.conf:/etc/redis/redis.conf:ro
+    command: ["redis-server", "/etc/redis/redis.conf"]
+    healthcheck:
+      # $$ 为 compose 转义，容器内 shell 展开 $REDIS_PASS 后认证探测
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASS ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - redis-net
+
+networks:
+  redis-net:
+    driver: bridge
+
+volumes:
+  redis-data:

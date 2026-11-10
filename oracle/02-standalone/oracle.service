@@ -1,0 +1,25 @@
+[Unit]
+Description=Oracle Database 19c 实例 orcl（监听 + 数据库）
+Documentation=https://docs.oracle.com/en/database/oracle/oracle-database/19/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# 环境变量：Oracle 家目录与实例名
+Environment=ORACLE_BASE=/u01/app/oracle
+Environment=ORACLE_HOME=/u01/app/oracle/product/19.0.0/dbhome_1
+Environment=ORACLE_SID=orcl
+
+# 启动：先起监听，再 startup 数据库（命令行内联 export 环境变量，路径写死避免 PATH 依赖）
+ExecStart=/bin/su - oracle -c "export ORACLE_HOME=/u01/app/oracle/product/19.0.0/dbhome_1; export ORACLE_SID=orcl; /u01/app/oracle/product/19.0.0/dbhome_1/bin/lsnrctl start && echo startup | /u01/app/oracle/product/19.0.0/dbhome_1/bin/sqlplus -S / as sysdba"
+
+# 停止：先 shutdown immediate，再停监听（分号连接，保证监听一定被停止）
+ExecStop=/bin/su - oracle -c "export ORACLE_HOME=/u01/app/oracle/product/19.0.0/dbhome_1; export ORACLE_SID=orcl; echo 'shutdown immediate;' | /u01/app/oracle/product/19.0.0/dbhome_1/bin/sqlplus -S / as sysdba; /u01/app/oracle/product/19.0.0/dbhome_1/bin/lsnrctl stop"
+
+TimeoutStartSec=600
+TimeoutStopSec=600
+
+[Install]
+WantedBy=multi-user.target

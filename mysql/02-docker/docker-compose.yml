@@ -1,0 +1,41 @@
+# =============================================================================
+# MySQL 8.0 Docker 单机部署（Compose V2 写法，无 version 字段）
+# 启动：docker compose up -d    查看状态：docker compose ps
+# 安全提醒：文件中 2 处 ChangeMe_123 密码上线前必须修改
+# =============================================================================
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: mysql
+    restart: unless-stopped
+    ports:
+      - "3306:3306"                                # 宿主机端口:容器端口
+    environment:
+      MYSQL_ROOT_PASSWORD: ChangeMe_123            # root 密码（必须修改）
+      MYSQL_DATABASE: appdb                        # 首次初始化自动创建的业务库
+      MYSQL_USER: app                              # 业务账号（自动授予 appdb 全部权限）
+      MYSQL_PASSWORD: ChangeMe_123                 # 业务账号密码（必须修改）
+      TZ: Asia/Shanghai                            # 容器时区
+    volumes:
+      - mysql-data:/var/lib/mysql                  # 数据持久化（named volume）
+      - ./conf/my.cnf:/etc/mysql/conf.d/my.cnf:ro  # 生产调优参数（只读挂载）
+      - ./init:/docker-entrypoint-initdb.d:ro      # 首次初始化 SQL（只读挂载，仅首次执行）
+    healthcheck:
+      # $$ 为 Compose 转义，由容器内 shell 展开 MYSQL_ROOT_PASSWORD 环境变量
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    networks:
+      - mysql-net
+
+# 自定义桥接网络，便于与其他中间件容器隔离/互通
+networks:
+  mysql-net:
+    name: mysql-net
+    driver: bridge
+
+volumes:
+  mysql-data:
+    name: mysql-data

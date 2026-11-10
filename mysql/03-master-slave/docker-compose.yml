@@ -1,0 +1,85 @@
+# =============================================================================
+# MySQL 8.0 一主二从 GTID 复制（Compose V2 写法，无 version 字段）
+# 宿主机端口：master 3306 / slave1 3307 / slave2 3308
+# 安全提醒：3 处 MYSQL_ROOT_PASSWORD 必须修改，且与 setup-replication.sh、
+#           verify.sh 顶部的 ROOT_PASS 保持一致
+# 一键搭建：bash setup-replication.sh -> bash verify.sh
+# =============================================================================
+services:
+  mysql-master:
+    image: mysql:8.0
+    container_name: mysql-master
+    restart: unless-stopped
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ChangeMe_123
+      TZ: Asia/Shanghai
+    volumes:
+      - master-data:/var/lib/mysql
+      - ./conf/master.my.cnf:/etc/mysql/conf.d/master.my.cnf:ro
+    healthcheck:
+      # $$ 为 Compose 转义，由容器内 shell 展开 MYSQL_ROOT_PASSWORD 环境变量
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    networks:
+      - mysql-repl-net
+
+  mysql-slave1:
+    image: mysql:8.0
+    container_name: mysql-slave1
+    restart: unless-stopped
+    ports:
+      - "3307:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ChangeMe_123
+      TZ: Asia/Shanghai
+    volumes:
+      - slave1-data:/var/lib/mysql
+      - ./conf/slave1.my.cnf:/etc/mysql/conf.d/slave1.my.cnf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    networks:
+      - mysql-repl-net
+
+  mysql-slave2:
+    image: mysql:8.0
+    container_name: mysql-slave2
+    restart: unless-stopped
+    ports:
+      - "3308:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ChangeMe_123
+      TZ: Asia/Shanghai
+    volumes:
+      - slave2-data:/var/lib/mysql
+      - ./conf/slave2.my.cnf:/etc/mysql/conf.d/slave2.my.cnf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    networks:
+      - mysql-repl-net
+
+# 自定义桥接网络：容器名即主机名，从库经 mysql-repl-net 直连主库 3306
+networks:
+  mysql-repl-net:
+    name: mysql-repl-net
+    driver: bridge
+
+volumes:
+  master-data:
+    name: mysql-master-data
+  slave1-data:
+    name: mysql-slave1-data
+  slave2-data:
+    name: mysql-slave2-data

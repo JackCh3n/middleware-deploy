@@ -1,0 +1,141 @@
+# =============================================================================
+# Redis 主从 + 哨兵拓扑（一主二从三哨兵，Compose V2）
+# 由 deploy.sh 自动生成 conf/ 目录下 6 份配置后启动；
+# 容器自定义网络内服务名即主机名（redis-master / redis-replica1 / ...）
+# 宿主端口：主 6379、副本 6380/6381、哨兵 26379/26380/26381
+# =============================================================================
+services:
+  redis-master:
+    image: redis:7.2
+    container_name: redis-master
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    environment:
+      # 密码来自 deploy.sh 顶部 REDIS_PASS（export 后插值），与生成的主配置一致
+      REDIS_PASS: "${REDIS_PASS:-ChangeMe_123}"
+    volumes:
+      - ./conf/master.conf:/etc/redis/redis.conf:ro
+      - redis-master-data:/data
+    command: ["redis-server", "/etc/redis/redis.conf"]
+    healthcheck:
+      # $$ 为 compose 转义，容器内 shell 展开 $REDIS_PASS 后认证探测
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASS ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - redis-sentinel-net
+
+  redis-replica1:
+    image: redis:7.2
+    container_name: redis-replica1
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+    environment:
+      REDIS_PASS: "${REDIS_PASS:-ChangeMe_123}"
+    volumes:
+      - ./conf/replica1.conf:/etc/redis/redis.conf:ro
+      - redis-replica1-data:/data
+    command: ["redis-server", "/etc/redis/redis.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASS ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - redis-sentinel-net
+
+  redis-replica2:
+    image: redis:7.2
+    container_name: redis-replica2
+    restart: unless-stopped
+    ports:
+      - "6381:6379"
+    environment:
+      REDIS_PASS: "${REDIS_PASS:-ChangeMe_123}"
+    volumes:
+      - ./conf/replica2.conf:/etc/redis/redis.conf:ro
+      - redis-replica2-data:/data
+    command: ["redis-server", "/etc/redis/redis.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASS ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - redis-sentinel-net
+
+  sentinel1:
+    image: redis:7.2
+    container_name: redis-sentinel1
+    restart: unless-stopped
+    ports:
+      - "26379:26379"
+    volumes:
+      # 哨兵运行时会回写配置文件（记录已知节点/纪元），因此不能加 :ro
+      - ./conf/sentinel1.conf:/etc/redis/sentinel.conf
+    command: ["redis-sentinel", "/etc/redis/sentinel.conf"]
+    depends_on:
+      - redis-master
+      - redis-replica1
+      - redis-replica2
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p 26379 ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - redis-sentinel-net
+
+  sentinel2:
+    image: redis:7.2
+    container_name: redis-sentinel2
+    restart: unless-stopped
+    ports:
+      - "26380:26379"
+    volumes:
+      - ./conf/sentinel2.conf:/etc/redis/sentinel.conf
+    command: ["redis-sentinel", "/etc/redis/sentinel.conf"]
+    depends_on:
+      - redis-master
+      - redis-replica1
+      - redis-replica2
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p 26379 ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - redis-sentinel-net
+
+  sentinel3:
+    image: redis:7.2
+    container_name: redis-sentinel3
+    restart: unless-stopped
+    ports:
+      - "26381:26379"
+    volumes:
+      - ./conf/sentinel3.conf:/etc/redis/sentinel.conf
+    command: ["redis-sentinel", "/etc/redis/sentinel.conf"]
+    depends_on:
+      - redis-master
+      - redis-replica1
+      - redis-replica2
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p 26379 ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - redis-sentinel-net
+
+networks:
+  redis-sentinel-net:
+    driver: bridge
+
+volumes:
+  redis-master-data:
+  redis-replica1-data:
+  redis-replica2-data:

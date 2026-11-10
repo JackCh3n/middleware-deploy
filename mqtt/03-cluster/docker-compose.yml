@@ -1,0 +1,123 @@
+# =============================================================================
+# EMQX 3 节点集群 —— 单机多容器演示形态（生产环境请拆 3 台机器部署，见本目录 README.md）
+#
+# 使用方法：
+#   1. 修改三个服务的 EMQX_DASHBOARD__DEFAULT_PASSWORD（示例值 ChangeMe_123，必须修改）
+#   2. 一键部署：bash deploy.sh（等价于 docker compose up -d + 等待三节点就绪并组网）
+#   3. 集群验证：bash verify.sh
+#   4. 清理环境：bash stop-all.sh（会连数据卷一起删除）
+#
+# 集群原理：
+#   - 三容器同处 emqx-net 网络，服务名（emqx1/emqx2/emqx3）之间可通过 Docker DNS 互相解析；
+#   - 节点名 EMQX_NODE__NAME=emqxN@emqxN（格式为 名字@主机名，主机名即服务名）；
+#   - 静态发现：EMQX_CLUSTER__STATIC__SEEDS 写明全部种子节点（HOCON 数组写法，
+#     与 EMQX 官方 CI 的集群编排一致）；
+#   - 客户端连接任意节点的 MQTT 端口，消息都会在集群内全量路由。
+#
+# 宿主机端口（按节点错开，避免冲突）：
+#   emqx1: MQTT 1883 | WebSocket 8083 | Dashboard 18083
+#   emqx2: MQTT 1884 | WebSocket 8084 | Dashboard 18084
+#   emqx3: MQTT 1885 | WebSocket 8085 | Dashboard 18085
+# =============================================================================
+
+services:
+  emqx1:
+    image: emqx/emqx:5.8.3
+    container_name: emqx1
+    restart: unless-stopped
+    environment:
+      # 节点名：名字@主机名（主机名=服务名，容器网络内可 DNS 解析）
+      EMQX_NODE__NAME: "emqx1@emqx1"
+      # 静态节点发现策略与种子列表
+      EMQX_CLUSTER__DISCOVERY_STRATEGY: "static"
+      EMQX_CLUSTER__STATIC__SEEDS: "[emqx1@emqx1,emqx2@emqx2,emqx3@emqx3]"
+      # Dashboard 管理账号（【必须修改】密码后再部署）
+      EMQX_DASHBOARD__DEFAULT_USERNAME: "admin"
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: "ChangeMe_123"
+    ports:
+      - "1883:1883"                   # MQTT
+      - "8083:8083"                   # MQTT over WebSocket
+      - "18083:18083"                 # Dashboard
+    volumes:
+      - emqx1-data:/opt/emqx/data
+      - emqx1-log:/opt/emqx/log
+    networks:
+      - emqx-net
+    healthcheck:
+      test: ["CMD-SHELL", "emqx ctl status"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  emqx2:
+    image: emqx/emqx:5.8.3
+    container_name: emqx2
+    restart: unless-stopped
+    environment:
+      EMQX_NODE__NAME: "emqx2@emqx2"
+      EMQX_CLUSTER__DISCOVERY_STRATEGY: "static"
+      EMQX_CLUSTER__STATIC__SEEDS: "[emqx1@emqx1,emqx2@emqx2,emqx3@emqx3]"
+      EMQX_DASHBOARD__DEFAULT_USERNAME: "admin"
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: "ChangeMe_123"
+    ports:
+      - "1884:1883"                   # MQTT（宿主机端口按节点错开）
+      - "8084:8083"                   # MQTT over WebSocket
+      - "18084:18083"                 # Dashboard
+    volumes:
+      - emqx2-data:/opt/emqx/data
+      - emqx2-log:/opt/emqx/log
+    networks:
+      - emqx-net
+    healthcheck:
+      test: ["CMD-SHELL", "emqx ctl status"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  emqx3:
+    image: emqx/emqx:5.8.3
+    container_name: emqx3
+    restart: unless-stopped
+    environment:
+      EMQX_NODE__NAME: "emqx3@emqx3"
+      EMQX_CLUSTER__DISCOVERY_STRATEGY: "static"
+      EMQX_CLUSTER__STATIC__SEEDS: "[emqx1@emqx1,emqx2@emqx2,emqx3@emqx3]"
+      EMQX_DASHBOARD__DEFAULT_USERNAME: "admin"
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: "ChangeMe_123"
+    ports:
+      - "1885:1883"                   # MQTT（宿主机端口按节点错开）
+      - "8085:8083"                   # MQTT over WebSocket
+      - "18085:18083"                 # Dashboard
+    volumes:
+      - emqx3-data:/opt/emqx/data
+      - emqx3-log:/opt/emqx/log
+    networks:
+      - emqx-net
+    healthcheck:
+      test: ["CMD-SHELL", "emqx ctl status"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+networks:
+  emqx-net:
+    # 网络名与 02-docker 的 emqx-net 有意区分，避免两套方案同机部署时冲突
+    name: emqx-cluster-net
+    driver: bridge
+
+volumes:
+  emqx1-data:
+    name: emqx1-data
+  emqx1-log:
+    name: emqx1-log
+  emqx2-data:
+    name: emqx2-data
+  emqx2-log:
+    name: emqx2-log
+  emqx3-data:
+    name: emqx3-data
+  emqx3-log:
+    name: emqx3-log

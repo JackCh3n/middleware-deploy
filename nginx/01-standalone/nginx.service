@@ -1,0 +1,31 @@
+# =============================================================================
+# Nginx systemd 服务单元（源码编译版，安装路径 /usr/local/nginx）
+# 由 install-nginx.sh 安装到 /etc/systemd/system/nginx.service
+# 常用操作: systemctl start|stop|reload|status nginx
+# =============================================================================
+[Unit]
+Description=nginx - high performance web server (source build /usr/local/nginx)
+Documentation=http://nginx.org/en/docs/
+After=network-online.target remote-fs.target nss-lookup.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+# PID 文件路径必须与 nginx.conf 中 pid 指令一致
+PIDFile=/usr/local/nginx/logs/nginx.pid
+# 启动前先校验配置语法，失败则拒绝启动
+ExecStartPre=/usr/local/nginx/sbin/nginx -t
+ExecStart=/usr/local/nginx/sbin/nginx
+# 平滑重载配置（不中断存量连接）: systemctl reload nginx
+ExecReload=/usr/local/nginx/sbin/nginx -s reload
+# 优雅停止: 处理完存量请求后再退出
+ExecStop=/usr/local/nginx/sbin/nginx -s quit
+# 进程级文件描述符上限（与 nginx.conf 的 worker_rlimit_nofile 对应）
+LimitNOFILE=65535
+# 非正常退出时自动拉起
+Restart=on-failure
+RestartSec=5s
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

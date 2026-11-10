@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Redis 裸机源码编译安装脚本（CentOS 7/8/9 + Ubuntu 20.04/22.04 双分支兼容）
+# 流程：装依赖 → 下载源码 → 编译安装 → 创建运行用户 → 部署配置与 systemd 服务
+#       → 启动并验证（redis-cli ping）
+# 用法：root 用户执行  bash install-redis.sh
+# =============================================================================
+set -euo pipefail
+
+# ============================ 顶部变量（按需修改） ============================
+REDIS_VER="${REDIS_VER:-7.2.5}"                     # Redis 版本（下载地址随之变化；支持环境变量覆盖，manage.sh 升级用）
+REDIS_PASS="ChangeMe_123"                        # Redis 密码（必须修改！避免空格及 | & 等特殊字符）
+REDIS_PORT="6379"                                # 监听端口
+INSTALL_DIR="/usr/local/redis"                   # 安装目录
+DATA_DIR="${INSTALL_DIR}/data"                   # 数据目录（RDB/AOF 落盘位置）
+LOG_DIR="${INSTALL_DIR}/log"                     # 日志目录
+CONF_DIR="${INSTALL_DIR}/etc"                    # 配置目录
+SRC_ROOT="/usr/local/src"                        # 源码存放根目录
+BUILD_DIR="${SRC_ROOT}/redis-${REDIS_VER}"       # 编译目录
+PKG_URL="https://download.redis.io/releases/redis-${REDIS_VER}.tar.gz"
+TARBALL="${SRC_ROOT}/redis-${REDIS_VER}.tar.gz"
+# =============================================================================
+
+info()  { echo "[INFO] $*"; }
+error() { echo "[ERROR] $*"; exit 1; }
+
+# 定位脚本所在目录（用于查找同目录的 redis.conf 与 redis.service）
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# ---------- 0. 前置检查：必须 root 执行；配套文件必须存在 ----------
+[ "$(id -u)" -eq 0 ] || error "请使用 root 用户执行本脚本"
+[ -f "${SCRIPT_DIR}/redis.conf" ]   || error "未找到 ${SCRIPT_DIR}/redis.conf"
+[ -f "${SCRIPT_DIR}/redis.service" ] || error "未找到 ${SCRIPT_DIR}/redis.service"
+
+# ---------- 1. 安装编译依赖（yum / apt 双分支） ----------
+if command -v yum >/dev/null 2>&1; then
+    info "检测到 CentOS/RHEL 系，使用 yum 安装依赖..."
+    # epel-release 非编译必需，安装失败不影响主流程
+    yum install -y epel-release || info "epel-release 安装失败，已忽略（非必需依赖）"
+    yum install -y gcc make wget tar
+    # 注意：CentOS 7 自带 gcc 4.8 过旧，缺少 Redis 7.x 所需的 C11 特性；
+    #       若编译报错请先安装并启用 devtoolset（如 devtoolset-11）后重新执行本脚本
+elif command -v apt-get >/dev/null 2>&1; then
+    info "检测到 Ubuntu/Debian 系，使用 apt 安装依赖..."
+    apt-get update
+    apt-get install -y gcc make wget tar
+else
+    error "未识别的包管理器（既无 yum 也无 apt-get），请手工安装 gcc make wget tar 后重试"
+fi
+
+# ---------- 2. 下载源码包（已存在则跳过） ----------
+mkdir -p "${SRC_ROOT}"
+if [ -f "${TARBALL}" ]; then
+    info "源码包已存在，跳过下载：${TARBALL}"
+else
+    info "下载 Redis 源码：${PKG_URL}"
+    wget -O "${TARBALL}" "${PKG_URL}" || error "下载失败，请检查网络或手动下载到 ${TARBALL}"
+fi
+
+# ---------- 3. 解压并编译安装 ----------
+info "解压源码到 ${BUILD_DIR} ..."
+rm -rf "${BUILD_DIR}"
+tar -zxf "${TARBALL}" -C "${SRC_ROOT}"
+cd "${BUILD_DIR}"
+info "开始编译（make -j$(nproc)，可能需要数分钟）..."
+make -j"$(nproc)"
+info "安装到 ${INSTALL_DIR} ..."
+make install PREFIX="${INSTALL_DIR}"
+
+# ---------- 4. 创建无登录系统用户 redis（已存在则跳过） ----------
+if id redis >/dev/null 2>&1; then
+    info "系统用户 redis 已存在，跳过创建"
+else
+    info "创建系统用户 redis（无登录 shell）..."
+    useradd --system --no-create-home --shell /sbin/nologin redis
+fi
+
+# ---------- 5. 创建 etc/log/data 目录并授权 ----------
+info "创建目录 ${CONF_DIR}、${LOG_DIR}、${DATA_DIR} ..."
+mkdir -p "${CONF_DIR}" "${LOG_DIR}" "${DATA_DIR}"
+chown redis:redis "${CONF_DIR}" "${LOG_DIR}" "${DATA_DIR}"
+
+# ---------- 6. 部署配置文件（requirepass 以脚本顶部 REDIS_PASS 为准） ----------
+info "部署 redis.conf 到 ${CONF_DIR} ..."
+cp "${SCRIPT_DIR}/redis.conf" "${CONF_DIR}/redis.conf"
+sed -i "s|^requirepass .*|requirepass ${REDIS_PASS}|" "${CONF_DIR}/redis.conf"
+
+# ---------- 7. 部署 systemd 服务（ExecStop 中的密码同步为 REDIS_PASS） ----------
+info "部署 redis.service 到 /etc/systemd/system/ ..."
+sed "s|redis-cli -a .* shutdown|redis-cli -a ${REDIS_PASS} shutdown|" \
+    "${SCRIPT_DIR}/redis.service" > /etc/systemd/system/redis.service
+
+# ---------- 8. 启动服务（enable + start 等价于 enable --now，兼容 CentOS 7 的 systemd 219） ----------
+info "启动 redis 服务并设置开机自启..."
+systemctl daemon-reload
+systemctl enable redis
+systemctl start redis
+
+# ---------- 9. 验证（最多等待 10 秒） ----------
+info "等待服务就绪并验证（redis-cli ping）..."
+PING_OK=0
+for i in $(seq 1 10); do
+    PING_OUT="$("${INSTALL_DIR}/bin/redis-cli" -a "${REDIS_PASS}" -p "${REDIS_PORT}" --no-auth-warning ping 2>/dev/null || true)"
+    if [ "${PING_OUT}" = "PONG" ]; then
+        PING_OK=1
+        break
+    fi
+    sleep 1
+done
+
+if [ "${PING_OK}" -eq 1 ]; then
+    echo "=============================================================="
+    info "安装成功！redis-cli -a \$REDIS_PASS ping 返回 PONG"
+    info "安装目录：${INSTALL_DIR}（bin/etc/log/data）"
+    info "数据目录：${DATA_DIR}；日志文件：${LOG_DIR}/redis.log"
+    info "常用命令：systemctl status redis | systemctl restart redis | journalctl -u redis -f"
+    info "连接命令：${INSTALL_DIR}/bin/redis-cli -a '<密码>' -p ${REDIS_PORT}"
+    echo "=============================================================="
+else
+    error "验证失败：redis-cli ping 未返回 PONG，请排查 journalctl -u redis 与 ${LOG_DIR}/redis.log"
+fi

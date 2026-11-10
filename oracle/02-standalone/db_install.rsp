@@ -1,0 +1,65 @@
+####################################################################
+# Oracle Database 19c（19.3）安装响应文件 —— 仅安装数据库软件
+# 使用方式：由 install-oracle-19c.sh 拷贝到 $ORACLE_HOME 并按脚本
+#          顶部变量自动 sed 替换 ORACLE_BASE/ORACLE_HOME/INVENTORY_LOCATION
+# 说明：本响应文件在安装期不建库，数据库实例由 dbca -silent 单独创建
+####################################################################
+
+# 响应文件版本号（19c 固定值，勿修改）
+oracle.install.responseFileVersion=/oracle/install/rspfmt_dbinstall_response_schema_v19.0.0
+
+# ------------------------------------------------------------------------------
+# 安装选项与 inventory
+# ------------------------------------------------------------------------------
+# 只安装数据库软件（不建库，建库由 install-oracle-19c.sh 调用 dbca 完成）
+oracle.install.option=INSTALL_DB_SWONLY
+
+# inventory 所属操作系统组
+UNIX_GROUP_NAME=oinstall
+
+# inventory 目录位置（脚本会按 ORA_BASE 变量替换）
+INVENTORY_LOCATION=/u01/app/oraInventory
+
+# ------------------------------------------------------------------------------
+# Oracle 软件目录（脚本会按 ORA_BASE / ORA_HOME 变量替换）
+# ------------------------------------------------------------------------------
+ORACLE_HOME=/u01/app/oracle/product/19.0.0/dbhome_1
+ORACLE_BASE=/u01/app/oracle
+
+# ------------------------------------------------------------------------------
+# 安装版本与操作系统授权组
+# ------------------------------------------------------------------------------
+# 安装企业版
+oracle.install.db.InstallEdition=EE
+
+# SYSDBA 组
+oracle.install.db.OSDBA_GROUP=dba
+# SYSOPER 组
+oracle.install.db.OSOPER_GROUP=oper
+# 备份恢复权限组（SYSBACKUP）
+oracle.install.db.OSBACKUPDBA_GROUP=backupdba
+# Data Guard 权限组（SYSDG）
+oracle.install.db.OSDGDBA_GROUP=dgdba
+# 加密密钥管理权限组（SYSKM）
+oracle.install.db.OSKMDBA_GROUP=kmdba
+# RAC 管理权限组（SYSRAC）
+oracle.install.db.OSRACDBA_GROUP=racdba
+
+# ------------------------------------------------------------------------------
+# starterdb 模板项
+# 说明：安装期不建库（INSTALL_DB_SWONLY），以下配置不生效，仅保留模板项；
+#       实际建库参数见 install-oracle-19c.sh 中的 dbca -silent 命令
+# ------------------------------------------------------------------------------
+oracle.install.db.config.starterdb.type=GENERAL_PURPOSE
+# 全局库名留空（由 dbca -gdbname 指定）
+oracle.install.db.config.starterdb.globalDBName=
+oracle.install.db.config.starterdb.SID=
+
+# ------------------------------------------------------------------------------
+# 安全更新
+# ------------------------------------------------------------------------------
+# 拒绝 Oracle 安全更新（内网/静默安装标准做法）
+DECLINE_SECURITY_UPDATES=true
+SECURITY_UPDATES_VIA_MYORACLESUPPORT=false
+# 跳过安装器自动更新检查
+oracle.installer.autoupdates.option=SKIP_UPDATES
