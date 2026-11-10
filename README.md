@@ -111,19 +111,19 @@ cd nginx/03-ha-keepalived && bash install-ha.sh master 192.168.10.100 eth0   # �
 > **自编译 Redis（`redis/01-standalone`）在 ARM64 需注意 jemalloc 的 64KB 页陷阱**
 > （`--with-lg-page=16` 或 `--malloc libc`），否则启动报 `Unsupported system page size`。
 
-## 版本记录
+## 版本与发布
 
-版本规则：初始 1.0；常规提交 +0.0.1；漏洞修复 +0.1；大改动/重写 +1。
+版本号遵循 **SemVer**，唯一来源为根目录 [`VERSION`](VERSION)；git tag 为 `vX.Y.Z`，必须与之一致，发布后不可移动。
 
-| 版本 | 日期 | 说明 |
+| 变更类型 | 版本位 | 示例 |
 |---|---|---|
-| 1.0 | 2026-10-30 | 初始版本：六中间件三形态方案库入库 |
-| 1.1 | 2026-10-30 | 修复 memcached manage.sh 文本协议 `\r` 污染数值解析（flush 校验/集群 stats 求和报错） |
-| 1.2 | 2026-10-30 | 修复 03-cluster：`hash: ketama` 非法配置改为 `hash: md5`（twemproxy `fnv1a_64` 实现劣化实测 1000 key 分布 499/301/200，md5 为 320/345/335）；verify.sh 改增量校验 + 唯一 key |
-| 1.3 | 2026-10-30 | 修复 twemproxy 自身 stats 访问：compose 映射 stats 端口（22222/22223），manage.sh `proxy_stats()` 改走 stats 端口取 JSON；`cluster flush` 移除无效的经 proxy flush_all 路径（twemproxy 不转发该命令） |
-| 1.3.1 | 2026-10-30 | 新增 memcached 108 测试机测试报告（docs/memcached-test-report.md） |
-| 1.4 | 2026-10-30 | 新增 ARM64 真机验证：麒麟 V10 aarch64（Kunpeng-920 / 64KB 页 / cgroup v1 / 无外网）上 Memcached 02-docker 与 03-cluster 全项通过；补充构建与镜像要点 |
-| 1.4.1 | 2026-10-30 | 文档：新增 docs/arm-offline-deploy.md（信创离线部署指南：静态 Docker 28.5.1 + Compose V2、arm64 镜像 save/load、buildx 跨架构构建 twemproxy）与 docs/memcached-arm-test-report.md |
-| 1.5 | 2026-10-31 | 编排形态真机验证：Redis（02/03/04 含故障转移）、Nginx（02）、MySQL（02/03 主从）、Oracle（01，23ai Free 23.26.3.0.0）在 108 + 日本双机全部通过；新增 docs/orchestration-test-report.md |
-| 1.5.1 | 2026-10-31 | 修复 MySQL 编排两个真机 bug：从库 my.cnf 移除 super_read_only（阻断镜像初始化）；deploy 前 chmod 644 conf/*.my.cnf（MySQL 忽略全局可写配置）；Oracle 01-docker README 记录 EM Express 5500 默认不启用及开启方法 |
-| 1.6 | 2026-11-04 | 阿里云 lhrbest Oracle 19c 镜像 108 实测通过（19.0.0.0.0，CDB+PDB、监听、CRUD、SYSDBA 远程登录）；文档化 cgroup v2 下 systemd 冻结与手工建库绕过方案；新增 docs/oracle-aliyun-image-test.md |
+| 不兼容变更（删除/重命名脚本参数或动作、改配置/数据格式或存储布局、改缓存/鉴权语义等） | **MAJOR** | 1.0.0 → 2.0.0 |
+| 向后兼容的新功能（新增中间件方案、新增 manage.sh 动作等） | **MINOR** | 0.1.x → 0.2.0 |
+| bug 修复 / 安全补丁 / 依赖升级 | **PATCH** | 0.1.1 → 0.1.2 |
+| 纯文档 / CI 改动 | **不升版本** | — |
+
+- 当前版本：**0.1.2**（变更明细见 [`CHANGELOG.md`](CHANGELOG.md)）
+- 提交信息遵循 **Conventional Commits**：`feat:` / `fix:` / `perf:` / `docs:` / `chore:`，
+  破坏性变更在类型后加 `!` 或在正文写 `BREAKING CHANGE:`。
+- 版本号只在**发布**时变更，提交不升版本。一次发布的动作：更新 `VERSION` + 更新 `CHANGELOG.md` +
+  打 git tag `vX.Y.Z`。
