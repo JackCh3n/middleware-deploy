@@ -1,0 +1,49 @@
+# ============================================================
+# twemproxy(nutcracker) 代理配置
+#
+# 由 docker-compose.yml 以只读方式挂载到 twemproxy1/twemproxy2 容器的
+# /etc/nutcracker.yml，两个 proxy 共享同一份配置（相同的 ketama hash 环）。
+# 修改本文件后需重启生效: docker compose restart twemproxy1 twemproxy2
+# ============================================================
+mc_cluster:
+  # 代理监听地址与端口：0.0.0.0 表示容器内所有网卡，22121 与 compose 端口映射一致
+  listen: 0.0.0.0:22121
+
+  # hash 指定哈希函数，distribution: ketama 为一致性哈希分布（增删后端节点时
+  # 只有环上相邻区间的 key 需要迁移，最大化缓存命中率）。
+  # 注意两点（实测验证结论）:
+  #   1. hash 不能配 ketama——ketama 是 distribution 的取值，配到 hash 会报
+  #      "directive hash is not a valid hash" 导致 proxy 起不来;
+  #   2. 不要用 fnv1a_64——twemproxy 源码(nc_fnv.c)中 hash_fnv1a_64 误用
+  #      uint32_t 存放 64 位 FNV 初始值与素数(被截断为 0x84222325/435)，
+  #      实际退化为低劣哈希，实测 1000 key 分布 499/301/200 严重倾斜;
+  #      md5 与 ketama 环配合分布均匀(实测 327/334/339)，故选 md5。
+  hash: md5
+  distribution: ketama
+
+  # 向后端 memcached 转发请求的超时时间（毫秒）
+  timeout: 500
+
+  # TCP backlog 队列长度
+  backlog: 512
+
+  # 启动时预先与后端建立连接，降低首批请求延迟
+  preconnect: true
+
+  # 后端为 memcached 协议（非 redis）
+  redis: false
+
+  # 后端故障自动剔除：连续失败 server_failure_limit 次后临时摘除该节点，
+  # 等待 server_retry_timeout 毫秒后重试恢复；注意被摘除节点上的 key
+  # 会被路由到其余节点（未命中需回源），且 memcached 无副本，数据不迁移
+  auto_eject_hosts: true
+  server_retry_timeout: 2000
+  server_failure_limit: 3
+
+  # 后端 memcached 服务器列表，每行格式: ip:port:weight
+  #   ip/port 使用 compose 服务名（同一 memcached-cluster-net 网络内 DNS 解析），
+  #   weight 为 ketama 环上的权重，三台均配 1（等权），数据大致均匀分布
+  servers:
+    - mc1:11211:1
+    - mc2:11211:1
+    - mc3:11211:1

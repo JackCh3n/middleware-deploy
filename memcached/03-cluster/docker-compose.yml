@@ -1,0 +1,129 @@
+# ============================================================
+# twemproxy(nutcracker) + 3 节点 Memcached「集群」—— 代理侧分片
+#
+# 拓扑: 应用 → twemproxy1(宿主 22121) / twemproxy2(宿主 22122) → mc1/mc2/mc3
+#
+# 重要说明:
+#   1. twemproxy 自身是单点。本方案起两个 proxy 实例对冲，生产上建议:
+#      - 双 proxy + keepalived 漂移 VIP，客户端只连 VIP；或
+#      - 客户端直连多个 proxy 地址（22121/22122）做负载与故障切换。
+#   2. mc1/mc2/mc3 分别映射宿主 11211/11212/11213，便于直连调试；
+#      注意与 02-docker 单机实例同机部署时会抢占宿主 11211 端口，需先停掉旧实例。
+#   3. 增删后端 memcached 节点会重建 ketama hash 环，造成部分 key 失效，
+#      且 memcached 无副本，被摘除节点上的数据即丢失，需回源预热。
+#
+# 启动: docker compose up -d --build（Dockerfile 需联网拉取源码编译 nutcracker）
+# 验证: bash verify.sh
+# 停止: bash stop-all.sh
+# ============================================================
+services:
+  # ---------- 后端 memcached 存储层（3 节点，纯内存、无副本） ----------
+  mc1:
+    image: memcached:1.6-alpine
+    container_name: mc1
+    restart: unless-stopped
+    # -m 512: 单节点缓存内存 512MB；-U 0: 禁用 UDP 防 UDP 反射放大攻击
+    command: ["-m", "512", "-U", "0"]
+    # 映射到宿主 11211，便于直连调试（生产可去掉映射，仅走代理）
+    ports:
+      - "11211:11211"
+    networks:
+      - memcached-cluster-net
+    healthcheck:
+      test: ["CMD-SHELL", "(echo stats | nc 127.0.0.1 11211 | grep -q STAT) || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  mc2:
+    image: memcached:1.6-alpine
+    container_name: mc2
+    restart: unless-stopped
+    command: ["-m", "512", "-U", "0"]
+    # 映射到宿主 11212，便于直连调试
+    ports:
+      - "11212:11211"
+    networks:
+      - memcached-cluster-net
+    healthcheck:
+      test: ["CMD-SHELL", "(echo stats | nc 127.0.0.1 11211 | grep -q STAT) || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  mc3:
+    image: memcached:1.6-alpine
+    container_name: mc3
+    restart: unless-stopped
+    command: ["-m", "512", "-U", "0"]
+    # 映射到宿主 11213，便于直连调试
+    ports:
+      - "11213:11211"
+    networks:
+      - memcached-cluster-net
+    healthcheck:
+      test: ["CMD-SHELL", "(echo stats | nc 127.0.0.1 11211 | grep -q STAT) || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  # ---------- twemproxy 代理层（双实例对冲单点） ----------
+  # 使用本目录 Dockerfile 现场编译 nutcracker；两个 proxy 挂载同一份
+  # nutcracker.yml，拥有完全相同的 ketama hash 环与数据视图
+  twemproxy1:
+    build: .
+    container_name: twemproxy1
+    restart: unless-stopped
+    ports:
+      - "22121:22121"
+      # stats 监控端口（连接即返回 JSON 统计），供宿主机采集 twemproxy 自身指标
+      - "22222:22222"
+    # 配置只读挂载，修改 nutcracker.yml 后需 restart 两个 proxy 生效
+    volumes:
+      - ./nutcracker.yml:/etc/nutcracker.yml:ro
+    depends_on:
+      - mc1
+      - mc2
+      - mc3
+    networks:
+      - memcached-cluster-net
+    healthcheck:
+      # 基镜像为 ubuntu:22.04 无 nc，用 bash 内建 /dev/tcp 探测代理端口连通性
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/22121'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  twemproxy2:
+    build: .
+    container_name: twemproxy2
+    restart: unless-stopped
+    # 宿主 22122 → 容器 22121（与 twemproxy1 共用同一容器内端口与配置）
+    ports:
+      - "22122:22121"
+      # stats 端口经 -s 改为容器内 22223，避免与 twemproxy1 的宿主 22222 冲突
+      - "22223:22223"
+    # 覆盖默认 CMD：-s 指定 stats 监控端口为 22223（与宿主映射一致）
+    command: ["-c", "/etc/nutcracker.yml", "-s", "22223"]
+    volumes:
+      - ./nutcracker.yml:/etc/nutcracker.yml:ro
+    depends_on:
+      - mc1
+      - mc2
+      - mc3
+    networks:
+      - memcached-cluster-net
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/22121'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  memcached-cluster-net:
+    driver: bridge

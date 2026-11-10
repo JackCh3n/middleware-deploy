@@ -1,0 +1,37 @@
+# ============================================================
+# Memcached Docker 单机部署（Compose V2）
+#
+# 镜像: memcached:1.6-alpine（固定 tag，禁止 latest）
+# 启动: docker compose up -d
+# 验证: echo stats | nc 127.0.0.1 11211 | head
+#
+# 参数说明（command）:
+#   -m 1024  最大缓存内存 1GB（按宿主内存调整，建议不超过物理内存 60%~70%）
+#   -c 8192  最大并发连接数（按应用连接池规模评估）
+#   -U 0     禁用 UDP 监听，防 UDP 反射放大攻击（必设）
+#
+# 安全提示: memcached 无内建鉴权，11211 映射到宿主后必须用
+#           安全组/防火墙限制来源，严禁对公网开放
+# ============================================================
+services:
+  memcached:
+    image: memcached:1.6-alpine
+    container_name: memcached
+    restart: unless-stopped
+    ports:
+      - "11211:11211"
+    # 传给容器内 memcached 进程的启动参数
+    command: ["-m", "1024", "-c", "8192", "-U", "0"]
+    # alpine 镜像自带 busybox nc，直接用 stats 命令做健康探测
+    healthcheck:
+      test: ["CMD-SHELL", "(echo stats | nc 127.0.0.1 11211 | grep -q STAT) || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      - memcached-net
+
+networks:
+  memcached-net:
+    driver: bridge
