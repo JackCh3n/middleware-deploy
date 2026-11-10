@@ -51,7 +51,12 @@ fi
 
 # ------------------------- 1. 启动三个容器 -------------------------
 cd "${SCRIPT_DIR}"
-log "启动 mysql-master / mysql-slave1 / mysql-slave2 容器"
+# MySQL 8.0 安全策略：**全局可写（o+w）的配置文件会被直接忽略**
+# （my_print_defaults 报 "World-writable config file ... is ignored"），
+# 表现为 server-id / gtid_mode / read_only 等全部不生效、复制搭建失败。
+# Windows 打包解压、scp 传输常把文件权限带成 666，这里统一纠正为 644。
+chmod 644 conf/*.my.cnf 2>/dev/null || true
+log "启动 mysql-master / mysql-slave1 / mysql-slave2 容器（已确认 conf/*.my.cnf 权限为 644）"
 "${COMPOSE_CMD[@]}" up -d || die "docker compose up -d 失败，请检查 Docker 环境与 compose 文件"
 
 # ------------------------- 2. 等待三个容器就绪 -------------------------

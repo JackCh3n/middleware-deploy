@@ -1,8 +1,14 @@
 # =============================================================================
 # 从库 2 配置（挂载至 /etc/mysql/conf.d/slave2.my.cnf）
 # server-id 全集群唯一：master=1，slave1=2，slave2=3
-# 说明：read_only/super_read_only 不影响复制线程回放（复制线程在只读豁免清单内），
-#       也不会阻断 mysql:8.0 镜像首次初始化（账户管理语句与时区表写入均在豁免清单内）
+# 说明：read_only 不影响复制线程回放（复制线程在只读豁免清单内）。
+# ⚠️ 实测结论（2026-10-31）：**不要**在本文件里写 super_read_only = ON ——
+#   MySQL 的 read_only 对「账户管理语句」有豁免，官方 mysql:8.0 镜像的首次初始化
+#   （ALTER USER 设置 root 密码等）可以正常完成；但 super_read_only **没有**该豁免，
+#   会导致初始化报 ERROR 1290 (running with the --super-read-only option)，
+#   root 密码设置失败、从库无法登录。read_only 已足够防止误写；
+#   确需 super_read_only 请在初始化完成后手工执行：
+#   SET GLOBAL super_read_only = ON;（重启后失效，需在运维流程中补做）
 # =============================================================================
 
 [mysqld]
@@ -10,7 +16,7 @@
 server-id                       = 3
 relay_log                       = relay-bin      # 中继日志前缀（IO 线程落盘、SQL 线程回放）
 read_only                       = ON             # 普通账号只读，防止误写从库
-super_read_only                 = ON             # 连 SUPER 账号也只读，双保险
+# super_read_only 故意不在此处开启：会阻断镜像首次初始化（见文件头实测结论）
 relay_log_recovery              = ON             # 容器崩溃重启后自动重建 relay log，配合 GTID 自动补拉缺失事件
 
 # ------------------------------ GTID（与主库保持一致） ------------------------------
