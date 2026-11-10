@@ -139,3 +139,19 @@ sudo ./manage.sh single deploy              # 裸机一键安装（-m 2048 -c 65
 运维要点：memcached 无副本，`drain`/`upgrade` 期间被摘除节点上的数据即丢失，请安排在
 低峰期并配合回源预热；twemproxy 双实例共享同一份 nutcracker.yml 与 hash 环，`drain`/
 `undrain` 改配置后两个 proxy 都会自动重启生效。
+
+## 9. ARM64 / 信创环境（离线）
+
+本方案已在 **银河麒麟 V10 aarch64（Kunpeng-920，64KB 页，cgroup v1，无外网）** 上实测
+02-docker 与 03-cluster 全项通过，结论见 `../docs/memcached-arm-test-report.md`。
+信创离线环境的 Docker 安装与镜像导入步骤见 `../docs/arm-offline-deploy.md`，要点：
+
+| 事项 | 做法 |
+| --- | --- |
+| Docker 版本 | Kylin 自带源只有 `docker-engine 18.09` + `docker-compose 1.22(v1)`，**不支持本文的 Compose V2 写法**；改用 `download.docker.com/linux/static/stable/aarch64` 的静态包 + Compose V2 插件 |
+| 镜像准备 | 联网机器 `docker pull --platform linux/arm64 memcached:1.6-alpine` → `docker save` → 目标机 `docker load`（官方镜像有多架构变体） |
+| 03-cluster 构建 | 原 Dockerfile 需 `apt-get`/`git clone`，**离线目标机无法现场编译**；在联网机器 `docker buildx build --platform linux/arm64`（QEMU，实测约 20 分钟）后导入，目标机 `docker compose up -d --no-build` |
+| 升级 | `upgrade` 会拉取新镜像，离线须先导入目标 tag 的镜像再执行 |
+| 宿主工具 | 麒麟最小化缺 `nc`：`yum install -y nmap-ncat`（`verify.sh` 与部分验证需要） |
+| 64KB 页 | **memcached 不受影响**（不用 jemalloc）；该坑只影响自编译 Redis 等使用 jemalloc 的软件 |
+| 宿主无 nc 时 | `manage.sh` 会自动降级为「经容器内 busybox nc 直发」，功能等价（ARM 实测该分支可用） |

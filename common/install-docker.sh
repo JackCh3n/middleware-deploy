@@ -8,6 +8,10 @@
 # 说明：
 #   - 国内网络建议先在下方配置镜像加速地址 MIRROR_URL
 #   - 重复执行安全（幂等），已安装的包会跳过或升级
+#   - 【信创 / ARM64 / 离线环境】本脚本走 docker-ce 官方源，要求能访问外网；
+#     银河麒麟 V10 / 统信 UOS / openEuler 等离线环境请勿使用本脚本，按
+#     docs/arm-offline-deploy.md 用静态二进制 + 镜像离线导入方式安装
+#     （麒麟自带源仅 docker-engine 18.09 + docker-compose 1.22，不支持 Compose V2）
 # =====================================================================
 set -euo pipefail
 
@@ -65,7 +69,9 @@ case "$DISTRO" in
         install_docker_ubuntu
         ;;
     *)
-        error "不支持的发行版：$DISTRO（本脚本支持 CentOS/Rocky/Alma/Ubuntu/Debian）"
+        error "不支持的发行版：$DISTRO（本脚本支持 CentOS/Rocky/Alma/Ubuntu/Debian）
+  信创/离线环境（银河麒麟、统信 UOS、openEuler 等）请改用静态二进制方案，
+  详见 docs/arm-offline-deploy.md"
         ;;
 esac
 
