@@ -1,6 +1,6 @@
 # 中间件部署方案总库
 
-一套覆盖 **Redis / Nginx / MQTT(EMQX) / MySQL / Oracle / Memcached** 六大常用中间件的运维部署方案库。
+一套覆盖 **Redis / Nginx / MQTT(EMQX) / MySQL / Oracle / Memcached / etcd / MinIO** 八大常用中间件的运维部署方案库。
 每个中间件一个子目录（即一个独立方案），方案内按部署形态编号分级：
 **01-standalone（裸机单机）→ 02-docker（Docker 单机）→ 03/04（集群 / 高可用）**。
 
@@ -17,27 +17,36 @@ middleware-deploy/
 │   ├── memcached-test-report.md      # Memcached x86 真机测试报告（10.24.36.108）
 │   ├── memcached-arm-test-report.md  # Memcached ARM64 真机测试报告（10.192.135.51 麒麟 V10）
 │   ├── orchestration-test-report.md  # Redis/Nginx/MySQL/Oracle 编排形态真机测试报告（108 + 日本）
-│   └── oracle-aliyun-image-test.md   # 阿里云 lhrbest Oracle 19c 镜像 108 实测报告（含 cgroup v2 绕过）
+│   ├── oracle-aliyun-image-test.md   # 阿里云 lhrbest Oracle 19c 镜像 108 实测报告（含 cgroup v2 绕过）
+│   └── etcd-minio-test-report.md     # etcd / MinIO 及中间件版本升级真机测试报告（100/101/102）
 ├── common/
 │   └── install-docker.sh      # 公共前置：Docker Engine + Compose 插件一键安装
 ├── redis/                     # Redis：单机 / Docker / 主从+哨兵 / 3主3从 Cluster
 ├── nginx/                     # Nginx：源码单机 / Docker / Keepalived 双机高可用
-├── mqtt/                      # MQTT(EMQX 5.x)：裸机 / Docker / 3 节点集群
-├── mysql/                     # MySQL 8.0：裸机 / Docker / 一主二从 GTID 复制
+├── mqtt/                      # MQTT(EMQX)：裸机 / Docker / 3 节点集群
+├── mysql/                     # MySQL 8.4 LTS：裸机 / Docker / 一主二从 GTID 复制
 ├── oracle/                    # Oracle：23ai Free 容器 / 19c 静默安装 / Data Guard 主备
-└── memcached/                 # Memcached：裸机 / Docker / twemproxy 3 节点分片集群
+├── memcached/                 # Memcached：裸机 / Docker / twemproxy 3 节点分片集群
+├── etcd/                      # etcd：裸机单机 / Docker 单机 / 3 节点 Raft 集群
+├── minio/                     # MinIO：裸机单机 / Docker 单机 / 4 节点分布式集群
+├── scripts/                   # CI 静态校验与发布制品构建脚本
+├── .github/workflows/ci.yml   # GitHub Actions：校验 / 打 tag / Release / 镜像
+├── .cnb.yml                   # CNB 流水线：校验 / 版本发布 / 镜像
+└── Dockerfile                 # 工具箱镜像（封装全部脚本与文档）
 ```
 
 ## 方案矩阵总览
 
 | 中间件 | 裸机单机 | Docker 单机 | 集群 / 高可用 | 高可用能力 |
 |---|---|---|---|---|
-| Redis | `redis/01-standalone`（源码编译 7.2.5） | `redis/02-docker` | `redis/03-sentinel`（1主2从+3哨兵，自动故障转移）<br>`redis/04-cluster`（3主3从分片集群） | 主从热备 + 自动选主；Cluster 兼顾分片与高可用 |
-| Nginx | `nginx/01-standalone`（源码编译 1.26.3） | `nginx/02-docker` | `nginx/03-ha-keepalived`（双机 Keepalived 主备 VIP，README 含双主变体） | VIP 秒级漂移，入口层无单点 |
-| MQTT (EMQX) | `mqtt/01-standalone`（官方软件源 5.8.3） | `mqtt/02-docker` | `mqtt/03-cluster`（3 节点静态集群，消息跨节点路由） | 节点故障客户端重连其他节点，会话分布式 |
-| MySQL | `mysql/01-standalone`（mysql80 官方源） | `mysql/02-docker` | `mysql/03-master-slave`（一主二从 GTID，含半同步开启方法） | 主库故障可提升从库；读写分离扩展路线见 README |
+| Redis | `redis/01-standalone`（源码编译 8.12.2） | `redis/02-docker`（`redis:8.12.2`） | `redis/03-sentinel`（1主2从+3哨兵，自动故障转移）<br>`redis/04-cluster`（3主3从分片集群） | 主从热备 + 自动选主；Cluster 兼顾分片与高可用 |
+| Nginx | `nginx/01-standalone`（源码编译 1.30.9） | `nginx/02-docker`（`nginx:1.30.9-alpine`） | `nginx/03-ha-keepalived`（双机 Keepalived 主备 VIP，README 含双主变体） | VIP 秒级漂移，入口层无单点 |
+| MQTT (EMQX) | `mqtt/01-standalone`（官方软件源 5.8.9） | `mqtt/02-docker`（`emqx/emqx:5.8.9`） | `mqtt/03-cluster`（3 节点静态集群，消息跨节点路由） | 节点故障客户端重连其他节点，会话分布式 |
+| MySQL | `mysql/01-standalone`（MySQL 8.4 LTS 官方源 8.4.13；EL7 走 8.0 兼容分支） | `mysql/02-docker`（`mysql:8.4.13`） | `mysql/03-master-slave`（一主二从 GTID，含半同步开启方法） | 主库故障可提升从库；读写分离扩展路线见 README |
 | Oracle | `oracle/02-standalone`（19c 静默安装） | `oracle/01-docker`（23ai Free 免许可） | `oracle/03-dataguard`（Data Guard 物理备库 + DG Broker） | 主备同步/LGWR SYNC，支持 switchover/failover |
-| Memcached | `memcached/01-standalone` | `memcached/02-docker` | `memcached/03-cluster`（twemproxy + 3 节点 ketama 分片） | 代理分片；无持久化，故障恢复靠重建缓存 |
+| Memcached | `memcached/01-standalone`（系统源安装） | `memcached/02-docker`（`memcached:1.6.47-alpine`） | `memcached/03-cluster`（twemproxy + 3 节点 ketama 分片） | 代理分片；无持久化，故障恢复靠重建缓存 |
+| etcd | `etcd/01-standalone`（二进制 v3.7.5，systemd） | `etcd/02-docker`（`quay.io/coreos/etcd:v3.7.5`） | `etcd/03-cluster`（3 节点 Raft 静态集群） | Raft 多数派自动选主，停 1 节点仍可读写 |
+| MinIO | `minio/01-standalone`（源码构建 `RELEASE.2025-10-15T17-29-55Z`） | `minio/02-docker`（固定 tag 源码构建镜像） | `minio/03-cluster`（4 节点 Erasure Coding 分布式） | EC:2，停 1 节点仍可读写；社区版已改为 source-only 分发 |
 
 > 编号即建议的试用顺序：先单机跑通，再上 Docker，最后按容量/可用性需求选择集群方案。
 
@@ -51,6 +60,9 @@ bash common/install-docker.sh
 cd redis/04-cluster && bash create-cluster.sh    # 一键 3主3从
 cd mysql/03-master-slave && bash setup-replication.sh && bash verify.sh
 cd nginx/03-ha-keepalived && bash install-ha.sh master 192.168.10.100 eth0   # 主节点
+cd etcd/03-cluster && bash deploy.sh             # 一键 3 节点 etcd 集群
+cd minio/03-cluster && bash deploy.sh            # 一键 4 节点 MinIO 分布式集群
+cd minio/02-docker && bash build-image.sh        # MinIO 社区版源码构建镜像（需联网，离线机用 docker load）
 ```
 
 每个子目录 README 均包含：架构说明、部署步骤、验证命令、故障演练、参数速查。
@@ -74,6 +86,10 @@ cd nginx/03-ha-keepalived && bash install-ha.sh master 192.168.10.100 eth0   # �
 ./manage.sh oracle dg failover            # 主库宕机，备库接管（打印原主库善后步骤）
 ./manage.sh mqtt cluster upgrade 5.9.0    # EMQX 滚动升级（种子节点最后）
 ./manage.sh memcached cluster drain mc2   # 分片集群安全摘除节点（undrain 回归）
+./manage.sh etcd cluster deploy           # 一键 etcd 3 节点集群 + 读写校验
+./manage.sh etcd cluster verify           # etcd 集群 3 成员 / 1 leader / 跨节点读写校验
+./manage.sh minio cluster deploy          # 一键 MinIO 4 节点分布式集群
+./manage.sh minio cluster verify          # MinIO 4 节点 online / 跨节点对象读写校验
 ```
 
 约定：`-y` 放参数任意位置可跳过破坏性动作（切换/升级/清缓存等）的交互确认；
@@ -95,13 +111,13 @@ cd nginx/03-ha-keepalived && bash install-ha.sh master 192.168.10.100 eth0   # �
 
 ## 扩展路线
 
-如需继续纳入 RabbitMQ、Kafka、Elasticsearch、etcd、ZooKeeper 等中间件，按同样的 `01-standalone / 02-docker / 03-cluster` 三段式结构在根目录新建子目录即可。
+如需继续纳入 RabbitMQ、Kafka、Elasticsearch、ZooKeeper 等中间件，按同样的 `01-standalone / 02-docker / 03-cluster` 三段式结构在根目录新建子目录即可。
 
 ## 运行环境与架构支持
 
 | 环境 | 状态 | 说明 |
 |---|---|---|
-| x86_64 + Debian/Ubuntu/CentOS | ✅ 已实测 | Memcached 全 Docker 形态在 Debian 12 上验证通过（见 `docs/memcached-test-report.md`） |
+| x86_64 + Debian/Ubuntu/CentOS | ✅ 已实测 | Memcached 全 Docker 形态在 Debian 12 上验证通过（见 `docs/memcached-test-report.md`）；etcd / MinIO 及版本升级在 CentOS 7.9（100/101/102）验证通过（见 `docs/etcd-minio-test-report.md`） |
 | **aarch64 信创（银河麒麟 V10 / 鲲鹏 920）** | ✅ 已实测 | Memcached 全 Docker 形态在麒麟 V10 aarch64（64KB 页 / cgroup v1 / 无外网）验证通过（见 `docs/memcached-arm-test-report.md`） |
 | 信创离线环境 | 📄 有专门指南 | Docker 静态安装、arm64 镜像离线导入、跨架构构建 twemproxy：见 `docs/arm-offline-deploy.md` |
 
@@ -110,6 +126,22 @@ cd nginx/03-ha-keepalived && bash install-ha.sh master 192.168.10.100 eth0   # �
 > 离线/跨架构场景请按 `docs/arm-offline-deploy.md` 在有网机器 buildx 构建后导入。
 > **自编译 Redis（`redis/01-standalone`）在 ARM64 需注意 jemalloc 的 64KB 页陷阱**
 > （`--with-lg-page=16` 或 `--malloc libc`），否则启动报 `Unsupported system page size`。
+
+## 代码托管与持续集成
+
+- GitHub：<https://github.com/JackCh3n/middleware-deploy>
+- CNB（云原生构建）：<https://cnb.cool/jackch3n/middleware-deploy>
+- 仓库远程：`origin` → GitHub，`cnb` → CNB。
+
+| 触发 | 行为 |
+|---|---|
+| PR / 非 main 推送 | 仅执行静态校验：`bash scripts/ci-validate.sh`（SemVer、CHANGELOG 条目、`bash -n`、LF 换行、`manage.sh help`、YAML 解析） |
+| push main 且 `vX.Y.Z` tag 已存在 | 仅静态校验，不重复发布 |
+| push main 且 VERSION 为新版本（tag 不存在） | 自动打 tag `vX.Y.Z`、创建 GitHub Release（`middleware-deploy-vX.Y.Z.tar.gz` + `.sha256` + Release Notes），并构建推送镜像三个 tag：`sha-<7位>`、`latest`、`<semver>` |
+
+- 流水线：GitHub Actions 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，CNB 见 [`.cnb.yml`](.cnb.yml)；两侧读取同一 `VERSION` 并按相同逻辑出镜像。
+- 镜像：`ghcr.io/jackch3n/middleware-deploy`（GitHub）与 CNB 制品库镜像（`${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}`），内容为封装全部脚本与文档的运维工具箱（见 [`Dockerfile`](Dockerfile)）。
+- 发布流程：更新 `VERSION` 与 `CHANGELOG.md` → 提交 → 推送 `main` 到两个远程 → CI 自动完成 tag / Release / 镜像；版本号未变化时仅校验。
 
 ## 版本与发布
 
@@ -122,7 +154,7 @@ cd nginx/03-ha-keepalived && bash install-ha.sh master 192.168.10.100 eth0   # �
 | bug 修复 / 安全补丁 / 依赖升级 | **PATCH** | 0.1.1 → 0.1.2 |
 | 纯文档 / CI 改动 | **不升版本** | — |
 
-- 当前版本：**0.1.2**（变更明细见 [`CHANGELOG.md`](CHANGELOG.md)）
+- 当前版本：**0.2.0**（变更明细见 [`CHANGELOG.md`](CHANGELOG.md)）
 - 提交信息遵循 **Conventional Commits**：`feat:` / `fix:` / `perf:` / `docs:` / `chore:`，
   破坏性变更在类型后加 `!` 或在正文写 `BREAKING CHANGE:`。
 - 版本号只在**发布**时变更，提交不升版本。一次发布的动作：更新 `VERSION` + 更新 `CHANGELOG.md` +

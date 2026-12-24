@@ -24,9 +24,17 @@
 | MySQL 主从 | 3306 / 3307 / 3308 | 主 / 从1 / 从2（单机演示时的宿主映射） | 应用网段 + 节点互信（3307/3308 可仅运维） |
 | **Oracle** | 1521 | TNS 监听 | 应用网段 |
 | Oracle | 5500 | EM Express | 仅运维网段 |
-| **Memcached** | 11211 ~ 11213 | mc1 ~ mc3（单机演示宿主映射） | 应用网段；**严禁公网** |
+| Memcached | 11211 ~ 11213 | mc1 ~ mc3（单机演示宿主映射） | 应用网段；**严禁公网** |
 | Memcached | 22121 / 22122 | twemproxy1 / twemproxy2 | 应用网段 |
 | Memcached | 22222 | twemproxy stats 监控 | 仅运维网段 |
+| **etcd** | 2379 | 客户端 API（etcdctl / HTTP） | 应用/运维网段 |
+| etcd | 2380 | 节点间对等通信（Raft） | **仅 etcd 节点网段互信** |
+| etcd 集群（单机演示映射） | 2379 / 2381 / 2383 | etcd1 / etcd2 / etcd3 客户端端口 | 应用/运维网段 |
+| etcd 集群（单机演示映射） | 2380 / 2382 / 2384 | etcd1 / etcd2 / etcd3 对等端口 | 仅节点互信 |
+| **MinIO** | 9000 | S3 API | 应用网段 |
+| MinIO | 9001 | Web Console 管理控制台 | 仅运维网段 |
+| MinIO 集群（单机演示映射） | 9000 / 9002 / 9004 / 9006 | minio1 ~ minio4 S3 API | 应用网段 |
+| MinIO 集群（单机演示映射） | 9001 / 9003 / 9005 / 9007 | minio1 ~ minio4 Console | 仅运维网段 |
 | Keepalived VIP | 80 / 443 | VIP 上的业务流量 | 同 Nginx |
 
 ## 二、常用放行命令示例
@@ -42,6 +50,14 @@ firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192
 
 # Redis Cluster 总线（仅节点互信）
 firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.10.11/32" port port="17000-17005" protocol="tcp" accept'
+
+# etcd 客户端与节点对等端口（2380 仅 etcd 节点网段）
+firewall-cmd --permanent --add-port=2379/tcp
+firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.10.0/24" port port="2380" protocol="tcp" accept'
+
+# MinIO S3 API（9000 应用网段；9001 Console 仅运维网段）
+firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.10.0/24" port port="9000" protocol="tcp" accept'
+firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.10.0/24" port port="9001" protocol="tcp" accept'
 
 # VRRP（协议号 112，keepalived 节点互信）
 firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.10.12/32" protocol value="112" accept'
@@ -64,3 +80,4 @@ ufw allow 80,443/tcp
 2. **Redis**：`requirepass` 必改；若仍用默认空密码+公网监听，是挖矿入侵最常见入口之一。生产建议再加 `protected-mode yes` 与 bind 内网地址。
 3. **EMQX Dashboard(18083)、MySQL、Oracle EM(5500)、twemproxy stats(22222)**：管理面端口，仅运维网段可见，用完即收。
 4. **Keepalived**：云环境部分厂商不允许 VRRP 组播/未报备的浮动 IP，需改单播（unicast_src_ip/unicast_peer，见 nginx/03-ha-keepalived/README.md）或使用厂商 SLB。
+5. **etcd / MinIO**：etcd 默认无认证明文 HTTP，生产必须启用 TLS + RBAC 并限制 2379/2380 来源；MinIO Console(9001) 仅运维网段可见，必须修改默认 root 密码（至少 8 位），S3 API 建议经 TLS 反向代理对外。

@@ -15,6 +15,8 @@
 | mw-node6 | 192.168.10.16 | Redis Cluster 节点6 |
 | mw-ora-pri | 192.168.10.31 | Oracle 19c 主库（Data Guard primary，orclpri） |
 | mw-ora-std | 192.168.10.32 | Oracle 19c 备库（Data Guard standby，orclstd） |
+| mw-etcd1~3 | 192.168.10.11~13（可复用 node1~3） | etcd 3 节点 Raft 集群（2379/2380） |
+| mw-minio1~4 | 192.168.10.11~14（可复用 node1~4） | MinIO 4 节点分布式集群（9000/9001） |
 | （VIP） | 192.168.10.100 | Nginx 高可用浮动 IP（Keepalived），也可给 twemproxy 双代理复用 |
 
 ## 二、各方案机器需求（最低配置）
@@ -29,6 +31,8 @@
 | MySQL 一主二从 | 1~3 台 | 演示单机 3 容器（3306/3307/3308）；生产 3 台，主机房故障提升从库 |
 | Oracle Data Guard | 2 台 | 主备各一台（192.168.10.31/32），先完成 19c 静默安装 |
 | Memcached twemproxy 集群 | 1~5 台 | mc1~mc3 三节点 + 双 twemproxy（可复用 nginx 的 Keepalived VIP 做代理高可用） |
+| etcd 3 节点集群 | 1~3 台 | 演示单机 3 容器（2379/2381/2383）；生产 3 台每台 1 节点，奇数节点才有多数派 |
+| MinIO 4 节点分布式 | 1~4 台 | 演示单机 4 容器（9000~9007）；生产 4 台每台 1 节点（Erasure Coding 至少 4 节点） |
 
 ## 三、部署顺序建议
 
@@ -48,3 +52,5 @@
 | MySQL | 8C16G | 200G SSD | buffer pool ≈ 内存 50%~60%，binlog 预留 7 天 |
 | Oracle 19c | 8C16G+ | 300G+ | 交换分区按 Oracle 要求配置 |
 | Memcached | 4C8G | 20G | -m 设为物理内存 50% 左右 |
+| etcd | 2C4G | 20G SSD | 默认 quota 2GiB；生产独立数据盘并定期快照 |
+| MinIO（每节点） | 4C8G | 数据盘按容量 | 4 节点 EC:2，容量利用率约 50%；生产每节点独立数据盘 |

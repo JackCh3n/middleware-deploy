@@ -3,6 +3,27 @@
 本项目的版本记录，遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 版本号唯一来源为根目录 `VERSION` 文件，git tag `vX.Y.Z` 与其保持一致，发布后不可移动。
 
+## [0.2.0] - 2026-12-24
+
+### Added
+- **新增 etcd 方案**：`etcd/01-standalone`（v3.7.5 二进制 + systemd）、`etcd/02-docker`（单机容器）、
+  `etcd/03-cluster`（3 节点 Raft 静态集群，含 deploy/verify/stop-all）及 `etcd/manage.sh` 统一运维入口。
+- **新增 MinIO 方案**：`minio/01-standalone`、`minio/02-docker`（源码构建镜像 `minio/minio:RELEASE.2025-10-15T17-29-55Z`）、
+  `minio/03-cluster`（4 节点 Erasure Coding 分布式集群）及 `minio/manage.sh` 统一运维入口。
+  社区版已改为 source-only 分发（dl.min.io 410、官方镜像不再提供），提供固定 tag 源码构建 Dockerfile/脚本与离线导入流程。
+- **版本升级同步**：Redis 7.2.5 → **8.12.2**（源码仅编译核心 `make -C src`，避开随包模块的 Rust 依赖）；
+  Nginx 1.26.3 → **1.30.9**（stable，镜像固定 `nginx:1.30.9-alpine`）；
+  MySQL 8.0 → **8.4 LTS（8.4.13）**（EL7/Ubuntu 20.04 保留 8.0 兼容分支，适配 8.4 复制语法与半同步命名）；
+  EMQX 5.8.3 → **5.8.9**（5.x 开源版最新稳定版；6.x 为 Enterprise）；Memcached 镜像固定 **1.6.47**。
+- **工程化**：新增 GitHub Actions（`.github/workflows/ci.yml`）与 CNB 流水线（`.cnb.yml`）、
+  本地共用脚本 `scripts/ci-validate.sh` / `scripts/ci-release.sh`、工具箱镜像 `Dockerfile`；
+  VERSION 变化自动打 tag、发 Release（tar.gz + sha256）并推送 `sha-<7位>/latest/semver` 三标签镜像。
+- **真机测试报告**：`docs/etcd-minio-test-report.md`（100/101/102 CentOS 7.9 离线验证）。
+
+### Changed
+- **EMQX 裸机安装源**：改用官方现行 `packagecloud.io/emqx/emqx` 源（旧 `repos.emqx.io/emqx-ce` 已停止更新）。
+- **MySQL 8.4 兼容**：`SHOW BINARY LOG STATUS`、`Seconds_Behind_Source`、`semisync_source/replica.so` 等 8.4 语法与半同步命名适配。
+
 ## [0.1.2] - 2026-10-31
 
 ### Fixed
