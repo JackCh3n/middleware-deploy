@@ -22,7 +22,7 @@
 
 services:
   emqx1:
-    image: emqx/emqx:5.8.3
+    image: emqx/emqx:5.8.9
     container_name: emqx1
     restart: unless-stopped
     environment:
@@ -51,7 +51,7 @@ services:
       start_period: 30s
 
   emqx2:
-    image: emqx/emqx:5.8.3
+    image: emqx/emqx:5.8.9
     container_name: emqx2
     restart: unless-stopped
     environment:
@@ -77,7 +77,7 @@ services:
       start_period: 30s
 
   emqx3:
-    image: emqx/emqx:5.8.3
+    image: emqx/emqx:5.8.9
     container_name: emqx3
     restart: unless-stopped
     environment:

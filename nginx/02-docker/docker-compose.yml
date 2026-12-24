@@ -1,13 +1,13 @@
 # =============================================================================
 # Nginx Docker 单机部署（Compose V2 写法，无 version 字段）
-# 镜像: nginx:stable-alpine（自带 busybox wget，用于容器健康检查）
+# 镜像: nginx:1.30.9-alpine（固定版本 tag，自带 busybox wget 用于容器健康检查）
 # 使用: docker compose up -d    验证: docker compose ps
 # 需按需修改: 端口映射、conf/nginx.conf 站点配置
 # =============================================================================
 services:
   nginx-web:
-    # 固定 tag，避免 latest 漂移；alpine 版自带 busybox wget 可做 healthcheck
-    image: nginx:stable-alpine
+    # 固定 tag，避免 stable-alpine/latest 漂移；alpine 版自带 busybox wget 可做 healthcheck
+    image: nginx:1.30.9-alpine
     container_name: nginx-web
     restart: unless-stopped
     ports:

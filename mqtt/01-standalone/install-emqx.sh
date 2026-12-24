@@ -18,7 +18,7 @@
 set -euo pipefail
 
 # ------------------------------ 可修改参数 -----------------------------------
-EMQX_VER="5.8.3"                                    # 安装的 EMQX 版本（需在官方源中存在）
+EMQX_VER="5.8.9"                                    # 安装的 EMQX 版本（需在官方源中存在）
 KEY_URL="https://packagecloud.io/emqx/emqx/gpgkey"  # 官方 GPG 公钥地址
 APT_REPO_BASE="https://packagecloud.io/emqx/emqx/ubuntu"  # 官方 apt 源（按系统代号区分套件）
 YUM_REPO_BASE="https://packagecloud.io/emqx/emqx/el"      # 官方 yum 源（按系统主版本区分路径）

@@ -34,17 +34,17 @@ log_timestamps                  = SYSTEM
 
 # =============================================================================
 # 半同步复制（可选增强，默认保持异步；以下为开启方法，按需在主库执行）
-# MySQL 8.0.26+ 提供新别名 rpl_semi_sync_source，以下 master 旧名仍然有效
+# MySQL 8.4 统一使用 rpl_semi_sync_source / semisync_source.so 新命名（8.0.26+ 同样支持）
 # -----------------------------------------------------------------------------
-#   INSTALL PLUGIN rpl_semi_sync_master SONAME 'semisync_master.so';
-#   SET GLOBAL rpl_semi_sync_master_enabled = 1;
-#   SET GLOBAL rpl_semi_sync_master_timeout = 3000;          -- 毫秒，超时自动降级为异步
-#   SET GLOBAL rpl_semi_sync_master_wait_point = AFTER_SYNC; -- 增强半同步（无损复制）
-#   SHOW STATUS LIKE 'Rpl_semi_sync_master_status';          -- 从库注册后应为 ON
-#   SHOW STATUS LIKE 'Rpl_semi_sync_master_clients';         -- 已注册半同步从库数量
+#   INSTALL PLUGIN rpl_semi_sync_source SONAME 'semisync_source.so';
+#   SET GLOBAL rpl_semi_sync_source_enabled = 1;
+#   SET GLOBAL rpl_semi_sync_source_timeout = 3000;          -- 毫秒，超时自动降级为异步
+#   SET GLOBAL rpl_semi_sync_source_wait_point = AFTER_SYNC; -- 增强半同步（无损复制）
+#   SHOW STATUS LIKE 'Rpl_semi_sync_source_status';          -- 从库注册后应为 ON
+#   SHOW STATUS LIKE 'Rpl_semi_sync_source_clients';         -- 已注册半同步从库数量
 #
 # 持久化方式一：改为 SET PERSIST（自动写入 mysqld-auto.cnf，重启生效）
 # 持久化方式二：取消下两行注释写入本文件 [mysqld] 段
-# plugin-load-add                = "semisync_master.so"
-# rpl_semi_sync_master_enabled   = 1
+# plugin-load-add                = "semisync_source.so"
+# rpl_semi_sync_source_enabled   = 1
 # =============================================================================

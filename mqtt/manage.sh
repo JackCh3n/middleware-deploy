@@ -68,16 +68,16 @@ usage() {
 
 参数：
   <节点>     仅 cluster 的 node-leave/node-join 使用，取值 emqx1 | emqx2 | emqx3
-  <目标版本> 形如 5.9.0（必须是官方镜像仓库存在的 tag / 官方软件源存在的版本）
+  <目标版本> 形如 5.8.9（必须是官方镜像仓库存在的 tag / 官方软件源存在的版本）
   -y         全局参数，位置不限；跳过交互确认（默认 node-leave/upgrade 需输入 yes）
 
 示例：
   ./manage.sh cluster deploy                 # 一条命令拉起 3 节点集群
-  ./manage.sh cluster upgrade 5.9.0 -y       # 滚动升级到 5.9.0（-y 跳过确认）
+  ./manage.sh cluster upgrade 5.8.9 -y       # 滚动升级到 5.8.9（-y 跳过确认）
   ./manage.sh cluster node-leave emqx3       # 摘除 emqx3（需输入 yes）
   ./manage.sh cluster node-join emqx3        # emqx3 回归集群
-  ./manage.sh docker upgrade 5.9.0           # Docker 单机换镜像升级
-  ./manage.sh single upgrade 5.9.0           # 打印裸机手动升级步骤
+  ./manage.sh docker upgrade 5.8.9           # Docker 单机换镜像升级
+  ./manage.sh single upgrade 5.8.9           # 打印裸机手动升级步骤
   ./manage.sh help                           # 查看本用法
 EOF
 }
@@ -111,7 +111,7 @@ require_compose() {
 validate_version() {  # $1=版本号，格式应为 X.Y.Z（允许 -rc.1 之类后缀）
   local ver="$1"
   if ! printf '%s' "${ver}" | grep -Eq '^[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.]+)?$'; then
-    die "版本号格式应为 X.Y.Z（例如 5.9.0），当前输入：${ver}"
+    die "版本号格式应为 X.Y.Z（例如 5.8.9），当前输入：${ver}"
   fi
 }
 
@@ -476,7 +476,7 @@ do_node_join() {  # $1=节点名
 # ------------------------------ 动作：upgrade ---------------------------------
 do_upgrade() {  # $1=形态 $2=目标版本
   local form="$1" ver="$2"
-  [ -n "${ver}" ] || die "用法：./manage.sh ${form} upgrade <目标版本> [-y]，例如：./manage.sh ${form} upgrade 5.9.0"
+  [ -n "${ver}" ] || die "用法：./manage.sh ${form} upgrade <目标版本> [-y]，例如：./manage.sh ${form} upgrade 5.8.9"
   validate_version "${ver}"
   case "${form}" in
     single) upgrade_single "${ver}" ;;

@@ -3,7 +3,7 @@
 # server-id 全集群唯一：master=1，slave1=2，slave2=3
 # 说明：read_only 不影响复制线程回放（复制线程在只读豁免清单内）。
 # ⚠️ 实测结论（2026-10-31）：**不要**在本文件里写 super_read_only = ON ——
-#   MySQL 的 read_only 对「账户管理语句」有豁免，官方 mysql:8.0 镜像的首次初始化
+#   MySQL 的 read_only 对「账户管理语句」有豁免，官方 mysql:8.x 镜像的首次初始化（实测 8.0）
 #   （ALTER USER 设置 root 密码等）可以正常完成；但 super_read_only **没有**该豁免，
 #   会导致初始化报 ERROR 1290 (running with the --super-read-only option)，
 #   root 密码设置失败、从库无法登录。read_only 已足够防止误写；

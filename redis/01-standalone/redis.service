@@ -3,7 +3,7 @@
 # 并自动把 ExecStop 中的密码替换为脚本顶部 REDIS_PASS 变量的值
 
 [Unit]
-Description=Redis In-Memory Data Store (redis-7.2.5)
+Description=Redis In-Memory Data Store (redis-8.12.2)
 Documentation=https://redis.io/docs/
 After=network.target
 

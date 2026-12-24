@@ -1,10 +1,10 @@
 # Redis Cluster（3 主 3 从）部署说明
 
-基于 Docker Compose 的 Redis Cluster 部署：6 个 `redis:7.2` 节点，`--cluster-replicas 1` 建群后为 3 主 3 从，16384 个 slot 均匀分布在 3 个主节点，任一主宕机其从节点自动接替。
+基于 Docker Compose 的 Redis Cluster 部署：6 个 `redis:8.12.2` 节点，`--cluster-replicas 1` 建群后为 3 主 3 从，16384 个 slot 均匀分布在 3 个主节点，任一主宕机其从节点自动接替。
 
 - 宿主端口：数据 `7000-7005`、集群总线 `17000-17005`（两段端口必须同时放行，总线不通集群无法组建）。
 - 密码：默认 `ChangeMe_123`（必须修改，见文末对照表）。
-- 版本：镜像 `redis:7.2`（改 `docker-compose.yml` 的 `image` 字段即可换版本）。
+- 版本：镜像 `redis:8.12.2`（改 `docker-compose.yml` 的 `image` 字段即可换版本）。
 
 ## 1. 单机快速部署（推荐先跑通）
 

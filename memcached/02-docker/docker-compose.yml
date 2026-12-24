@@ -1,7 +1,7 @@
 # ============================================================
 # Memcached Docker 单机部署（Compose V2）
 #
-# 镜像: memcached:1.6-alpine（固定 tag，禁止 latest）
+# 镜像: memcached:1.6.47-alpine（固定 tag，禁止 latest）
 # 启动: docker compose up -d
 # 验证: echo stats | nc 127.0.0.1 11211 | head
 #
@@ -15,7 +15,7 @@
 # ============================================================
 services:
   memcached:
-    image: memcached:1.6-alpine
+    image: memcached:1.6.47-alpine
     container_name: memcached
     restart: unless-stopped
     ports:

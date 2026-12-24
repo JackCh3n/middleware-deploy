@@ -6,7 +6,7 @@
 # =============================================================================
 services:
   redis-master:
-    image: redis:7.2
+    image: redis:8.12.2
     container_name: redis-master
     restart: unless-stopped
     ports:
@@ -28,7 +28,7 @@ services:
       - redis-sentinel-net
 
   redis-replica1:
-    image: redis:7.2
+    image: redis:8.12.2
     container_name: redis-replica1
     restart: unless-stopped
     ports:
@@ -48,7 +48,7 @@ services:
       - redis-sentinel-net
 
   redis-replica2:
-    image: redis:7.2
+    image: redis:8.12.2
     container_name: redis-replica2
     restart: unless-stopped
     ports:
@@ -68,7 +68,7 @@ services:
       - redis-sentinel-net
 
   sentinel1:
-    image: redis:7.2
+    image: redis:8.12.2
     container_name: redis-sentinel1
     restart: unless-stopped
     ports:
@@ -90,7 +90,7 @@ services:
       - redis-sentinel-net
 
   sentinel2:
-    image: redis:7.2
+    image: redis:8.12.2
     container_name: redis-sentinel2
     restart: unless-stopped
     ports:
@@ -111,7 +111,7 @@ services:
       - redis-sentinel-net
 
   sentinel3:
-    image: redis:7.2
+    image: redis:8.12.2
     container_name: redis-sentinel3
     restart: unless-stopped
     ports:

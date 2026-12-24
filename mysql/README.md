@@ -1,6 +1,12 @@
-# MySQL 8.0 运维子方案
+# MySQL 8.4 LTS 运维子方案
 
 本目录为中间件运维项目的 MySQL 子方案，提供三种部署形态，由浅入深覆盖单机交付到读扩展容灾。
+
+> **版本基线（2026-12）**：Docker 镜像与裸机主路径统一 **MySQL 8.4 LTS（当前 8.4.13）**。
+> MySQL 8.0 已于 **2026-04-30 EOL**（最终版 8.0.46），仅作为旧系统兼容分支保留：
+> - **EL7**：官方 `mysql84` 仓库自 8.4.11 起不再支持 EL7（EL7 仓库止步 8.4.10），`install-mysql.sh` 在 EL7 上自动走 `mysql80` 兼容源安装 8.0.46 并给出告警；建议升级系统到 EL8/EL9 后使用 8.4 LTS；
+> - **Ubuntu 20.04(focal)**：官方 APT 源未提供 `mysql-8.4-lts` 组件，脚本保留发行版 `mysql-server` 8.0 兼容分支；Ubuntu 22.04(jammy)/24.04(noble) 自动添加 `repo.mysql.com` 的 `mysql-8.4-lts` 源安装 8.4.13；
+> - **8.4 兼容提示**：默认禁用 `mysql_native_password`（本方案统一使用 `caching_sha2_password`）；`SHOW MASTER STATUS` 已移除，改用 `SHOW BINARY LOG STATUS`（`manage.sh` 已适配）；半同步复制插件统一使用 `semisync_source.so` / `semisync_replica.so`。
 
 | 形态 | 目录 | 适用场景 | 一句话验证 |
 |---|---|---|---|
@@ -13,7 +19,7 @@
 > 与 `verify.sh` 顶部 `ROOT_PASS` / `REPL_PASS`；两份 `docker-compose.yml` 中的
 > `MYSQL_ROOT_PASSWORD` / `MYSQL_PASSWORD` 环境变量。
 >
-> 密码策略说明：CentOS 的 mysql80 社区版默认启用 validate_password 组件（MEDIUM 策略），
+> 密码策略说明：MySQL 社区版（8.0/8.4）默认启用 validate_password 组件（MEDIUM 策略），
 > 要求长度不小于 8 且同时包含大写字母、小写字母、数字、特殊字符；
 > `ChangeMe_123` 不含特殊字符，仅作占位，必须替换。
 
@@ -23,7 +29,7 @@
 mysql/
 ├── README.md                        # 本文件：方案总览
 ├── 01-standalone/                   # 方案一：裸机单机
-│   ├── install-mysql.sh             # 双分支安装脚本（CentOS 7/8/9 + Ubuntu 20.04/22.04）
+│   ├── install-mysql.sh             # 双分支安装脚本（CentOS 7/8/9 + Ubuntu 20.04/22.04/24.04）
 │   └── my.cnf                       # 生产调优配置（按 8G 内存规划）
 ├── 02-docker/                       # 方案二：Docker 单机
 │   ├── docker-compose.yml
@@ -45,10 +51,12 @@ mysql/
 
 1. 将 `install-mysql.sh` 与 `my.cnf` 上传到目标服务器同一目录，修改脚本顶部 `MYSQL_ROOT_PASS`（需满足上述密码策略）。
 2. 以 root 执行 `bash install-mysql.sh`，脚本自动完成：
-   - CentOS/RHEL/Rocky/Alma 7-9：安装 mysql80 社区源 RPM（按 `$VERSION_ID` 自动选择
-     `el7-11` / `el8-9` / `el9-5`；注意：官方 `el8-11` 链接实测已返回 404，脚本采用实测可用的 `el8-9`）；
-     EL8 会先执行 `yum module disable mysql` 解除 AppStream 内置模块对社区版包的屏蔽；随后 `yum install -y mysql-community-server`；
-   - Ubuntu 20.04/22.04：`apt update && apt install -y mysql-server`（两个 LTS 官方仓库均为 MySQL 8.0）；
+   - CentOS/RHEL/Rocky/Alma 7-9：
+     - EL8/EL9：安装 `mysql84-community-release-el8-3` / `el9-4` 社区源 RPM，`yum install -y mysql-community-server`（MySQL 8.4 LTS，当前 8.4.13）；
+     - EL7：8.4.11 起官方已移除 EL7 支持，脚本保留 `mysql80-community-release-el7-11` 兼容分支安装 8.0.46（已 EOL）并给出告警；
+     EL8 会先执行 `yum module disable mysql` 解除 AppStream 内置模块对社区版包的屏蔽；
+   - Ubuntu 22.04(jammy)/24.04(noble)：导入 MySQL 官方 GPG 公钥并添加 `repo.mysql.com` 的 `mysql-8.4-lts` 组件源，安装 `mysql-community-server`（8.4.13）；
+     Ubuntu 20.04(focal) 官方源无 8.4，保留发行版 `mysql-server` 8.0 兼容分支并告警；
    - 备份并安装生产配置：CentOS 安装到 `/etc/my.cnf`（原文件备份为 `.bak.时间戳`）；
      Ubuntu 安装到 `/etc/mysql/mysql.conf.d/zz-middleware.cnf`（Ubuntu 的 mysqld 不读取 `/etc/my.cnf`，
      走 `/etc/mysql/my.cnf` include 链，故落到该目录才能生效）；
@@ -63,7 +71,7 @@ mysql/
 
 ```bash
 mysqladmin -uroot -p'你的密码' ping          # 期望输出 mysqld is alive
-mysql -uroot -p'你的密码' -e "SELECT VERSION();"   # 期望 8.0.x
+mysql -uroot -p'你的密码' -e "SELECT VERSION();"   # 期望 8.4.x（EL7/Ubuntu 20.04 兼容分支为 8.0.x）
 ```
 
 ## 方案二：Docker 单机（02-docker）
@@ -100,7 +108,7 @@ docker exec mysql mysql -uapp -p'你的密码' appdb -e "SHOW TABLES;"  # 业务
 ```bash
 bash verify.sh    # 期望输出「主从复制验证通过」
 docker exec mysql-slave1 mysql -uroot -p'你的密码' -e "SHOW REPLICA STATUS\G" \
-  | grep -E "Replica_IO_Running|Replica_SQL_Running|Seconds_Behind_Master"
+  | grep -E "Replica_IO_Running|Replica_SQL_Running|Seconds_Behind_Source"
 ```
 
 ## 主从复制原理简述
@@ -121,7 +129,7 @@ GTID（Global Transaction Identifier，`server_uuid:transaction_id`）优势：
 
 ## 复制延迟排查
 
-- 首选观察 `SHOW REPLICA STATUS\G` 中 `Seconds_Behind_Master`（0 表示无延迟）。注意其基于事件时间戳计算，
+- 首选观察 `SHOW REPLICA STATUS\G` 中 `Seconds_Behind_Source`（0 表示无延迟）。注意其基于事件时间戳计算，
   IO 线程断连期间可能误报 0，仅作初筛。
 - 精确测量用 pt-heartbeat（percona-toolkit 组件）：主库以固定间隔更新心跳表，从库对比心跳时间与本地时间得到真实延迟：
 
@@ -142,14 +150,15 @@ pt-heartbeat --database percona --table heartbeat --master-server-id 1 \
 
 默认异步复制在主库宕机瞬间可能丢失最后几个未传出的已确认事务；半同步复制要求至少一个从库
 确认收到 binlog 事件后主库才向客户端返回提交成功。开启 SQL 如下
-（MySQL 8.0.26+ 提供 `rpl_semi_sync_source` 新别名，以下旧名 master/replica 仍然有效）：
+（MySQL 8.4 统一使用 `rpl_semi_sync_source` / `rpl_semi_sync_replica` 新命名，
+8.0.26+ 同样支持；旧 `rpl_semi_sync_master` 命名在 8.4 已不推荐）：
 
 ```sql
 -- 主库执行：
-INSTALL PLUGIN rpl_semi_sync_master SONAME 'semisync_master.so';
-SET GLOBAL rpl_semi_sync_master_enabled = 1;
-SET GLOBAL rpl_semi_sync_master_timeout = 3000;              -- 毫秒，超时自动降级回异步
-SET GLOBAL rpl_semi_sync_master_wait_point = AFTER_SYNC;     -- 增强半同步（无损复制）
+INSTALL PLUGIN rpl_semi_sync_source SONAME 'semisync_source.so';
+SET GLOBAL rpl_semi_sync_source_enabled = 1;
+SET GLOBAL rpl_semi_sync_source_timeout = 3000;              -- 毫秒，超时自动降级回异步
+SET GLOBAL rpl_semi_sync_source_wait_point = AFTER_SYNC;     -- 增强半同步（无损复制）
 
 -- 每个从库执行：
 INSTALL PLUGIN rpl_semi_sync_replica SONAME 'semisync_replica.so';
@@ -157,8 +166,8 @@ SET GLOBAL rpl_semi_sync_replica_enabled = 1;
 STOP REPLICA IO_THREAD; START REPLICA IO_THREAD;             -- 重启 IO 线程向主库注册半同步
 
 -- 主库验证（至少一个从库注册后为 ON）：
-SHOW STATUS LIKE 'Rpl_semi_sync_master_status';
-SHOW STATUS LIKE 'Rpl_semi_sync_master_clients';
+SHOW STATUS LIKE 'Rpl_semi_sync_source_status';
+SHOW STATUS LIKE 'Rpl_semi_sync_source_clients';
 ```
 
 注意：`SET GLOBAL` 重启失效，需写入各实例 my.cnf（或改用 `SET PERSIST`）。从库侧完整步骤另见
@@ -198,7 +207,7 @@ SHOW STATUS LIKE 'Rpl_semi_sync_master_clients';
 | 动作 | single（裸机） | docker（单容器） | ms（一主二从） |
 |---|---|---|---|
 | `deploy` | 检测 root 后调用 `install-mysql.sh`（已在运行则跳过） | `compose up -d` 并等 healthy | up -d → 等三库就绪 → `setup-replication.sh` → `verify.sh`，一条命令从零到主从可用 |
-| `status` | `mysqladmin ping` + 版本 | 容器 ping + 版本 | 三库 ping；主库 `SHOW PRIMARY STATUS` 摘要（`Executed_Gtid_Set`）；从库 IO/SQL/`Seconds_Behind_Source`/Last_Error，延迟超 5 秒打 `[WARN]` |
+| `status` | `mysqladmin ping` + 版本 | 容器 ping + 版本 | 三库 ping；主库 `SHOW BINARY LOG STATUS` 摘要（`Executed_Gtid_Set`）；从库 IO/SQL/`Seconds_Behind_Source`/Last_Error，延迟超 5 秒打 `[WARN]` |
 | `switchover [目标从库]` | — | — | 计划内无损主从互换（默认提升 `mysql-slave1`）：冻结旧主 → 从库追平 GTID → 提升 → 旧主与其余从库挂接新主 |
 | `failover [目标从库]` | — | — | 主库已宕时的故障提升（默认 `mysql-slave1`）：确认主库不可达 → 从库回放完中继日志后提升 → 其余从库挂接；打印旧主以从库身份回归的步骤 |
 | `upgrade <版本>` | 打印 yum/apt 升级路径与数据字典说明，不自动执行 | `sed` 替换 compose 镜像版本 → 重建 → 等 healthy（拒绝降级，有数据时提示先备份） | 滚动升级：mysqldump 备份 → 先升级两从库并等复制恢复 → 无损 switchover → 升级旧主 → 打印拓扑与全部版本 |
@@ -213,10 +222,10 @@ SHOW STATUS LIKE 'Rpl_semi_sync_master_clients';
 ./manage.sh ms switchover                    # 计划内无损切换（默认提升 mysql-slave1）
 ./manage.sh ms switchover mysql-slave2 -y    # 指定目标从库并跳过确认
 ./manage.sh ms failover                      # 主库宕机后故障提升 mysql-slave1
-./manage.sh ms upgrade 8.0.40 -y            # 主从滚动升级（先从后主 + 中途无损切换）
-./manage.sh docker upgrade 8.0.40 -y        # 单机容器换镜像升级
+./manage.sh ms upgrade 8.4.13 -y            # 主从滚动升级（先从后主 + 中途无损切换）
+./manage.sh docker upgrade 8.4.13 -y        # 单机容器换镜像升级
 ./manage.sh ms backup /data/mysql-bak       # 从库上全量备份
-./manage.sh single upgrade 8.0.40           # 打印裸机升级步骤（不自动执行）
+./manage.sh single upgrade 8.4.13           # 打印裸机升级步骤（不自动执行）
 ```
 
 ### -y 说明

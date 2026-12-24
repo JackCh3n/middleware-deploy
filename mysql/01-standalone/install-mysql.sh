@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # =============================================================================
-# MySQL 8.0 裸机单机安装脚本（CentOS/RHEL/Rocky/Alma 7/8/9 + Ubuntu 20.04/22.04）
-# 流程：安装 MySQL 8.0 服务端 -> 备份并安装本目录 my.cnf -> 启动并设开机自启
+# MySQL 8.4 LTS 裸机单机安装脚本
+#   - 主路径（EL8/EL9、Ubuntu 22.04/24.04）：安装 MySQL 8.4 LTS 服务端（当前 8.4.13）
+#   - 兼容分支（EL7、Ubuntu 20.04）：保留 MySQL 8.0 源/发行版包（8.0 已于 2026-04-30 EOL，
+#     仅用于存量系统过渡；详细原因见 README 顶部「版本基线」说明）
+# 流程：安装 MySQL 服务端 -> 备份并安装本目录 my.cnf -> 启动并设开机自启
 #       -> CentOS 提取临时密码并尝试自动改密 -> mysqladmin ping 验证
 # 用法：将本脚本与 my.cnf 放在同一目录，以 root 执行：bash install-mysql.sh
 # =============================================================================
 set -euo pipefail
 
 # ------------------------- 密码变量（上线前必须修改） -------------------------
-# 密码策略说明：CentOS 的 mysql80 社区版默认启用 validate_password 组件（MEDIUM 策略），
+# 密码策略说明：CentOS/RHEL 的 MySQL 社区版默认启用 validate_password 组件（MEDIUM 策略），
 # 要求长度 >= 8 且同时包含大写字母、小写字母、数字、特殊字符。
 # ChangeMe_123 不含特殊字符，不满足策略，仅作占位，必须修改。
 MYSQL_ROOT_PASS="ChangeMe_123"
@@ -22,11 +25,15 @@ log()  { echo "[INFO] $*"; }
 warn() { echo "[WARN] $*"; }
 die()  { echo "[ERROR] $*"; exit 1; }
 
-# mysql80 社区源 RPM：按 EL 大版本选择（链接均经 dev.mysql.com/get 短链验证可下载）
-# 注意：官方 mysql80-community-release-el8-11.noarch.rpm 实测已返回 404，此处使用实测有效的 el8-9
-RPM_EL7="https://dev.mysql.com/get/mysql80-community-release-el7-11.noarch.rpm"
-RPM_EL8="https://dev.mysql.com/get/mysql80-community-release-el8-9.noarch.rpm"
-RPM_EL9="https://dev.mysql.com/get/mysql80-community-release-el9-5.noarch.rpm"
+# MySQL 8.4 LTS 社区源 RPM（EL8/EL9 官方仓库当前版本 8.4.13）
+RPM84_EL8="https://dev.mysql.com/get/mysql84-community-release-el8-3.noarch.rpm"
+RPM84_EL9="https://dev.mysql.com/get/mysql84-community-release-el9-4.noarch.rpm"
+# MySQL 8.0（已 EOL，仅 EL7 兼容分支使用；8.4.11 起官方已移除 EL7 支持）
+RPM80_EL7="https://dev.mysql.com/get/mysql80-community-release-el7-11.noarch.rpm"
+# Ubuntu 22.04/24.04 使用 MySQL 官方 APT 源的 mysql-8.4-lts 组件（Ubuntu 20.04 源中无 8.4）
+MYSQL_APT_KEY="https://repo.mysql.com/RPM-GPG-KEY-mysql-2025"
+MYSQL_APT_BASE="https://repo.mysql.com/apt/ubuntu"
+MYSQL_SERIES=""    # 本次实际安装系列，用于日志与总结（8.4 LTS / 8.0 兼容分支）
 
 # ------------------------- 前置检查 -------------------------
 [ "$(id -u)" -eq 0 ] || die "请以 root 用户执行本脚本"
@@ -50,32 +57,68 @@ case "${OS_ID}" in
     SVC_NAME="mysqld"
     EL_VER="${OS_VERSION%%.*}"
     case "${EL_VER}" in
-      7) REPO_RPM="${RPM_EL7}" ;;
-      8) REPO_RPM="${RPM_EL8}" ;;
-      9) REPO_RPM="${RPM_EL9}" ;;
+      7)
+        # MySQL 8.4.11 起官方不再支持 EL7（8.4 在 EL7 仓库止步 8.4.10），
+        # 因此 EL7 明确走 mysql80 兼容分支（8.0.46，已 EOL），避免装到无后续安全更新的冻结版本
+        REPO_RPM="${RPM80_EL7}"
+        MYSQL_SERIES="8.0（EL7 兼容分支，已 EOL）"
+        warn "EL7 不在 MySQL 8.4 LTS 官方支持范围（8.4.11 起移除 EL7），改用 mysql80 兼容源安装 8.0.46（2026-04-30 已 EOL）；建议升级到 EL8/EL9 后迁移至 8.4 LTS"
+        ;;
+      8) REPO_RPM="${RPM84_EL8}"; MYSQL_SERIES="8.4 LTS" ;;
+      9) REPO_RPM="${RPM84_EL9}"; MYSQL_SERIES="8.4 LTS" ;;
       *) die "不支持的 EL 版本：${OS_VERSION}（仅支持 7/8/9）" ;;
     esac
-    log "安装 mysql80 社区源 RPM：${REPO_RPM}"
+    if [ "${EL_VER}" = "7" ]; then
+      log "安装 mysql80 社区源 RPM：${REPO_RPM}"
+    else
+      log "安装 mysql84 社区源 RPM：${REPO_RPM}"
+    fi
     yum install -y "${REPO_RPM}" || die "社区源 RPM 安装失败，请检查外网连通性"
     if [ "${EL_VER}" = "8" ]; then
       # EL8 的 AppStream 仓库自带 mysql 模块，会屏蔽社区版 mysql-community-server，必须先禁用
       log "EL8：禁用 AppStream 内置 mysql 模块"
       yum module disable -y mysql || warn "禁用 mysql 模块失败（若系统无该模块可忽略）"
     fi
-    log "安装 mysql-community-server（MySQL 8.0）"
+    log "安装 mysql-community-server（MySQL ${MYSQL_SERIES}）"
     yum install -y mysql-community-server || die "mysql-community-server 安装失败"
     ;;
   ubuntu|debian)
     PKG_MGR="apt"
     SVC_NAME="mysql"
-    # Ubuntu 20.04/22.04 官方仓库自带的 mysql-server 即为 MySQL 8.0，无需第三方源
-    log "apt 安装 mysql-server（Ubuntu 20.04/22.04 官方源均为 MySQL 8.0）"
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get update || die "apt-get update 失败，请检查软件源配置"
-    apt-get install -y mysql-server || die "mysql-server 安装失败"
+    CODENAME="${VERSION_CODENAME:-}"
+    case "${CODENAME}" in
+      jammy|noble)
+        MYSQL_SERIES="8.4 LTS"
+        log "添加 MySQL 8.4 LTS 官方 APT 源（${MYSQL_APT_BASE}/ ${CODENAME} mysql-8.4-lts）..."
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update || die "apt-get update 失败，请检查软件源配置"
+        apt-get install -y curl gnupg ca-certificates || die "安装 APT 源依赖（curl/gnupg/ca-certificates）失败"
+        install -d -m 0755 /etc/apt/keyrings
+        rm -f /etc/apt/keyrings/mysql.gpg
+        curl -fsSL "${MYSQL_APT_KEY}" | gpg --dearmor -o /etc/apt/keyrings/mysql.gpg \
+          || die "导入 MySQL 官方 GPG 公钥失败"
+        chmod 0644 /etc/apt/keyrings/mysql.gpg
+        echo "deb [signed-by=/etc/apt/keyrings/mysql.gpg] ${MYSQL_APT_BASE}/ ${CODENAME} mysql-8.4-lts" \
+          > /etc/apt/sources.list.d/mysql84.list
+        apt-get update || die "apt-get update（MySQL 8.4 源）失败，请检查网络与 GPG 公钥"
+        log "apt 安装 mysql-community-server（MySQL 8.4 LTS）"
+        apt-get install -y mysql-community-server || die "mysql-community-server 安装失败"
+        ;;
+      focal)
+        MYSQL_SERIES="8.0（Ubuntu 20.04 兼容分支，已 EOL）"
+        warn "Ubuntu 20.04(focal) 官方源不提供 mysql-8.4-lts（仅 mysql-8.0），保留发行版 mysql-server 8.0 兼容分支（已 EOL）；建议升级到 Ubuntu 22.04/24.04 后使用 8.4 LTS"
+        log "apt 安装 mysql-server（Ubuntu 20.04 发行版自带 MySQL 8.0）"
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update || die "apt-get update 失败，请检查软件源配置"
+        apt-get install -y mysql-server || die "mysql-server 安装失败"
+        ;;
+      *)
+        die "不支持的 Ubuntu 代号：${CODENAME:-未知}（支持 22.04 jammy / 24.04 noble；20.04 focal 走 8.0 兼容分支）"
+        ;;
+    esac
     ;;
   *)
-    die "不支持的操作系统：${OS_ID}（支持 CentOS/RHEL/Rocky/Alma 7-9 与 Ubuntu 20.04/22.04）"
+    die "不支持的操作系统：${OS_ID}（支持 CentOS/RHEL/Rocky/Alma 7-9 与 Ubuntu 20.04/22.04/24.04）"
     ;;
 esac
 
@@ -149,6 +192,7 @@ if [ "${PKG_MGR}" = "yum" ]; then
   fi
 else
   # Ubuntu 的 root@localhost 默认使用 auth_socket 插件（仅本机 root 免密登录）
+  # MySQL APT 源包在 DEBIAN_FRONTEND=noninteractive 下 debconf 密码留空，同样回落为 socket 认证
   log "Ubuntu 默认 root@localhost 使用 auth_socket（本机 root 免密登录 mysql 即可）"
   if mysql -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY '${MYSQL_ROOT_PASS}';" >/dev/null 2>&1; then
     log "root 密码已切换为密码认证（值为脚本顶部 MYSQL_ROOT_PASS 变量），远程/工具连接请使用该密码"
@@ -171,7 +215,7 @@ log "mysqladmin ping 验证通过（mysqld is alive）"
 
 # ------------------------- 安装完成提示 -------------------------
 echo "=============================================================="
-log "MySQL 8.0 安装完成。常用信息："
+log "MySQL ${MYSQL_SERIES} 安装完成。常用信息："
 echo "  配置文件：${CNF_DST}"
 echo "  服务管理：systemctl {status|restart} ${SVC_NAME}"
 if [ "${AUTO_CHANGED}" -eq 1 ]; then

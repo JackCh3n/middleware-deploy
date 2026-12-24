@@ -6,10 +6,12 @@
 
 | 交付物 | 内置版本 | 版本变量位置 |
 | --- | --- | --- |
-| 裸机源码编译（01-standalone） | redis-7.2.5 | `01-standalone/install-redis.sh` 顶部 `REDIS_VER` 变量（源码包下载地址随之变化） |
-| Docker 部署（02-docker / 03-sentinel / 04-cluster） | redis:7.2 | 各目录 `docker-compose.yml` 中 `image` 字段 |
+| 裸机源码编译（01-standalone） | redis-8.12.2 | `01-standalone/install-redis.sh` 顶部 `REDIS_VER` 变量（源码包下载地址随之变化） |
+| Docker 部署（02-docker / 03-sentinel / 04-cluster） | redis:8.12.2 | 各目录 `docker-compose.yml` 中 `image` 字段 |
 
-更换版本：修改 `REDIS_VER` 或 `image` tag 后重新执行对应脚本即可（7.x 系列内配置指令相互兼容）。
+更换版本：修改 `REDIS_VER` 或 `image` tag 后重新执行对应脚本即可（8.x 系列内配置指令相互兼容）。
+
+> 编译说明：Redis 8.10+ 源码包自带 modules（RediSearch/JSON/TimeSeries/Bloom），顶层默认 `make` 会尝试编译模块并要求 Rust/LLVM/CMake。本方案仅需 Redis 核心，安装脚本已改为 `make -C src` 只编译安装核心（不启用模块）；同时 Redis 8.x 需要较新的 C 工具链（上游测试基线 GCC 10+），**CentOS 7 自带 gcc 4.8 无法编译**，请先安装并启用 SCL `devtoolset-11`（脚本会自动探测 `/opt/rh/devtoolset-11/enable`），或改用 Docker 形态。
 
 ## 2. 模式对比选型
 
@@ -65,7 +67,7 @@ vim install-redis.sh      # 修改顶部 REDIS_PASS（必须！）
 bash install-redis.sh
 ```
 
-脚本自动完成：装依赖（yum/apt 双分支）→ 下载编译 redis-7.2.5 → 安装到 /usr/local/redis → 创建无登录系统用户 redis → 部署 redis.conf 与 systemd 服务 → 启动并验证。
+脚本自动完成：装依赖（yum/apt 双分支）→ 下载编译 redis-8.12.2（仅核心）→ 安装到 /usr/local/redis → 创建无登录系统用户 redis → 部署 redis.conf 与 systemd 服务 → 启动并验证。
 
 验证：
 
@@ -305,8 +307,8 @@ cd redis
 # 2) 哨兵手动切换（不模拟宕机，直接让哨兵发起 failover，脚本轮询验证新主）
 ./manage.sh sentinel failover
 
-# 3) 集群滚动升级到 redis:7.4（自动按 cluster nodes 判断角色：先升全部从库再升主库，逐节点等待恢复）
-./manage.sh cluster upgrade 7.4 -y
+# 3) 集群滚动升级到 redis:8.12.2（自动按 cluster nodes 判断角色：先升全部从库再升主库，逐节点等待恢复）
+./manage.sh cluster upgrade 8.12.2 -y
 ```
 
 ### 8.3 参数说明

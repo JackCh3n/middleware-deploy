@@ -1,7 +1,7 @@
 # MQTT 消息中间件运维方案（EMQX 5.x）
 
 > 适用平台：Linux（CentOS 7/8/9、Ubuntu 20.04/22.04 双分支兼容）
-> 统一版本：EMQX 5.8.3（Docker 镜像固定 tag：`emqx/emqx:5.8.3`）
+> 统一版本：EMQX 5.8.9（当前 5.x 开源版最新稳定版本；Docker 镜像固定 tag：`emqx/emqx:5.8.9`）
 
 ## 1. 选型说明
 
@@ -107,7 +107,7 @@ docker exec emqx2 emqx ctl broker stats
 ./manage.sh cluster deploy
 
 # 滚动升级到新版本：emqx3 -> emqx2 -> emqx1 逐节点 leave/换镜像/重启/join，期间集群始终 2 节点可用
-./manage.sh cluster upgrade 5.9.0 -y
+./manage.sh cluster upgrade 5.8.9 -y
 
 # 摘除节点 emqx3（会话/订阅将迁移或断开；需输入 yes 确认；emqx1 为种子节点禁止摘除）
 ./manage.sh cluster node-leave emqx3
@@ -117,9 +117,9 @@ docker exec emqx2 emqx ctl broker stats
 
 # 其他常用
 ./manage.sh docker deploy && ./manage.sh docker verify   # Docker 单机部署 + 验证
-./manage.sh docker upgrade 5.9.0                          # Docker 单机换镜像升级
-./manage.sh single upgrade 5.9.0                          # 打印裸机手动升级步骤（不自动执行）
+./manage.sh docker upgrade 5.8.9                          # Docker 单机换镜像升级
+./manage.sh single upgrade 5.8.9                          # 打印裸机手动升级步骤（不自动执行）
 ./manage.sh cluster status                                # 三节点 + 集群状态总览
 ```
 
-`-y` 说明：破坏性动作（`node-leave`、`upgrade`）默认要求交互式输入 `yes` 确认后才会执行；追加全局参数 `-y`（位置不限，例如 `./manage.sh cluster upgrade 5.9.0 -y`）可跳过确认，适用于自动化脚本，请确认已知晓影响后再使用。其余动作（deploy/status/start/stop/restart/verify/node-join）不破坏数据，无需确认。
+`-y` 说明：破坏性动作（`node-leave`、`upgrade`）默认要求交互式输入 `yes` 确认后才会执行；追加全局参数 `-y`（位置不限，例如 `./manage.sh cluster upgrade 5.8.9 -y`）可跳过确认，适用于自动化脚本，请确认已知晓影响后再使用。其余动作（deploy/status/start/stop/restart/verify/node-join）不破坏数据，无需确认。

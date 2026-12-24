@@ -575,11 +575,11 @@ EOF
   ok "single upgrade 指引已打印（请人工评估回源影响后手动执行上述命令）"
 }
 
-upgrade_docker() { # $1=目标镜像 tag，如 1.6.29-alpine
+upgrade_docker() { # $1=目标镜像 tag，如 1.6.47-alpine
   local target="${1:-}" compose_file old_tag bak ver out
   require_docker
   if [ -z "${target}" ]; then
-    fail "用法: ./manage.sh docker upgrade <目标镜像tag，如 1.6.29-alpine> [-y]"
+    fail "用法: ./manage.sh docker upgrade <目标镜像tag，如 1.6.47-alpine> [-y]"
   fi
   check_tag_safety "${target}"
   step "docker upgrade: 升级 02-docker 镜像至 memcached:${target}"
@@ -615,7 +615,7 @@ upgrade_cluster() { # $1=目标镜像 tag，滚动升级 mc3→mc2→mc1 后重�
   local target="${1:-}" compose_file old_tag bak n active_cnt
   require_docker
   if [ -z "${target}" ]; then
-    fail "用法: ./manage.sh cluster upgrade <目标镜像tag，如 1.6.29-alpine> [-y]"
+    fail "用法: ./manage.sh cluster upgrade <目标镜像tag，如 1.6.47-alpine> [-y]"
   fi
   check_tag_safety "${target}"
   step "cluster upgrade: mc 节点滚动升级（mc3→mc2→mc1）至 memcached:${target} + 重建双 twemproxy 镜像"
@@ -756,7 +756,7 @@ usage() {
   ./manage.sh docker status                       # 单机容器状态与核心统计
   ./manage.sh cluster deploy                      # 一键构建并启动分片集群
   ./manage.sh cluster stats                       # 三节点 key 分布对比（curr_items 求和）
-  ./manage.sh cluster upgrade 1.6.29-alpine       # 滚动升级 mc3→mc2→mc1 + 重建双 proxy
+  ./manage.sh cluster upgrade 1.6.47-alpine       # 滚动升级 mc3→mc2→mc1 + 重建双 proxy
   ./manage.sh cluster drain mc2                   # 运维窗口安全摘除 mc2（换机/换内存）
   ./manage.sh cluster undrain mc2                 # mc2 回归 ketama 环
   ./manage.sh cluster flush                       # 清空全部缓存（需输入 yes）

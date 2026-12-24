@@ -19,7 +19,7 @@
 services:
   # ---------- 后端 memcached 存储层（3 节点，纯内存、无副本） ----------
   mc1:
-    image: memcached:1.6-alpine
+    image: memcached:1.6.47-alpine
     container_name: mc1
     restart: unless-stopped
     # -m 512: 单节点缓存内存 512MB；-U 0: 禁用 UDP 防 UDP 反射放大攻击
@@ -37,7 +37,7 @@ services:
       start_period: 5s
 
   mc2:
-    image: memcached:1.6-alpine
+    image: memcached:1.6.47-alpine
     container_name: mc2
     restart: unless-stopped
     command: ["-m", "512", "-U", "0"]
@@ -54,7 +54,7 @@ services:
       start_period: 5s
 
   mc3:
-    image: memcached:1.6-alpine
+    image: memcached:1.6.47-alpine
     container_name: mc3
     restart: unless-stopped
     command: ["-m", "512", "-U", "0"]

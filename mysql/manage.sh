@@ -58,10 +58,10 @@ version_ge() {
   [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]
 }
 
-# 校验目标版本：格式合法 且 >= 8.0
+# 校验目标版本：格式合法 且 >= 8.0（8.0 存量实例可升级到 8.4 LTS；8.4 为当前 LTS）
 validate_version() {
   local v="$1"
-  echo "${v}" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)*$' || die "版本格式非法：${v}（示例：8.0.40）"
+  echo "${v}" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)*$' || die "版本格式非法：${v}（示例：8.4.13）"
   version_ge "${v}" "8.0" || die "目标版本 ${v} 低于 8.0，拒绝执行（数据字典不兼容更低版本）"
 }
 
@@ -249,8 +249,8 @@ usage() {
   ./manage.sh ms switchover                   # 计划内无损切换（默认提升 mysql-slave1）
   ./manage.sh ms switchover mysql-slave2 -y   # 指定目标从库并跳过确认
   ./manage.sh ms failover                     # 主库宕机后故障提升
-  ./manage.sh ms upgrade 8.0.40 -y            # 主从滚动升级（先从后主 + 中途切换）
-  ./manage.sh docker upgrade 8.0.40 -y        # 单机容器换镜像升级
+  ./manage.sh ms upgrade 8.4.13 -y            # 主从滚动升级（先从后主 + 中途切换）
+  ./manage.sh docker upgrade 8.4.13 -y        # 单机容器换镜像升级
   ./manage.sh ms backup /data/mysql-bak       # 从库上全量备份
   ./manage.sh single verify                   # 裸机健康检查表读写往返
 EOF
@@ -268,13 +268,13 @@ do_deploy() {
         warn "检测到本机已有运行中的 MySQL，跳过安装（可用 ./manage.sh single status 查看）"
         return 0
       fi
-      step "调用 01-standalone/install-mysql.sh 安装 MySQL 8.0"
+      step "调用 01-standalone/install-mysql.sh 安装 MySQL 8.4 LTS（EL7/Ubuntu 20.04 自动走 8.0 兼容分支）"
       bash "${STANDALONE_DIR}/install-mysql.sh"
       ok "single 部署完成（安装脚本已输出连接信息）"
       ;;
     docker)
       require_docker
-      # MySQL 8.0 会忽略全局可写(o+w)的配置文件，统一纠正为 644（详见 README 已知问题）
+      # MySQL 8.x 会忽略全局可写(o+w)的配置文件，统一纠正为 644（详见 README 已知问题）
       chmod 644 "${DOCKER_DIR}/conf/my.cnf" 2>/dev/null || true
       step "启动 02-docker 单机容器（docker compose up -d）"
       compose_in "${DOCKER_DIR}" up -d || die "docker compose up -d 失败，请检查 02-docker 环境"
@@ -293,7 +293,7 @@ do_deploy() {
       ;;
     ms)
       require_docker
-      # MySQL 8.0 会忽略全局可写(o+w)的配置文件，统一纠正为 644（详见 README 已知问题）
+      # MySQL 8.x 会忽略全局可写(o+w)的配置文件，统一纠正为 644（详见 README 已知问题）
       chmod 644 "${MS_DIR}"/conf/*.my.cnf 2>/dev/null || true
       step "启动 03-master-slave 三容器（docker compose up -d）"
       compose_in "${MS_DIR}" up -d || die "docker compose up -d 失败，请检查 03-master-slave 环境"
@@ -351,7 +351,7 @@ do_status() {
       ms_detect_primary
       if [ -n "${DETECTED_PRIMARY}" ]; then
         local p="${DETECTED_PRIMARY}" f pos
-        st="$(mc "${p}" 'SHOW PRIMARY STATUS\G' || mc "${p}" 'SHOW MASTER STATUS\G' || true)"
+        st="$(mc "${p}" 'SHOW BINARY LOG STATUS\G' || mc "${p}" 'SHOW PRIMARY STATUS\G' || mc "${p}" 'SHOW MASTER STATUS\G' || true)"
         f="$(field_of "${st}" 'File')"
         pos="$(field_of "${st}" 'Position')"
         echo "  [PRIMARY] ${p}  File=${f:-NULL}  Position=${pos:-NULL}"
@@ -597,7 +597,7 @@ EOF
 # =============================================================================
 do_upgrade() {
   local ver="${PARAM:-}"
-  [ -n "${ver}" ] || die "用法：./manage.sh <形态> upgrade <目标版本> [-y]   例：./manage.sh docker upgrade 8.0.40 -y"
+  [ -n "${ver}" ] || die "用法：./manage.sh <形态> upgrade <目标版本> [-y]   例：./manage.sh docker upgrade 8.4.13 -y"
   validate_version "${ver}"
   case "${FORM}" in
     single) upgrade_single "${ver}" ;;
@@ -616,15 +616,17 @@ upgrade_single() {
      或 mysqldump -uroot -p --single-transaction --all-databases > /path/backup.sql
   2) 安装新版本包：
      CentOS/RHEL/Rocky/Alma：yum update mysql-community-server
-       （锁定小版本用：yum install mysql-community-server-8.0.XX）
+       （锁定小版本用：yum install mysql-community-server-8.4.XX；EL7 兼容分支为 8.0.XX）
      Ubuntu/Debian：apt update && apt policy mysql-server 查看可选版本后
        apt install mysql-server=<目标版本>
   3) 重启服务：systemctl restart mysqld（Ubuntu 为 mysql）
   4) 数据字典升级说明：
-     - 8.0.x 小版本间升级：8.0.16 起首次启动会自动升级数据字典，无需手工 mysql_upgrade；
+     - 8.x 小版本间升级：8.0.16 起首次启动会自动升级数据字典，无需手工 mysql_upgrade；
        如需强制升级可带参数启动：systemctl set-environment MYSQLD_OPTS="--upgrade=FORCE"
        （等价于旧版的 mysql_upgrade，完成后 systemctl unset-environment MYSQLD_OPTS）
-     - 跨大版本（如 5.7 -> 8.0）必须先停机备份，并仔细阅读官方升级指南
+     - 跨大版本（如 8.0 -> 8.4 LTS）：8.4 原地升级需先全量备份，并注意 8.4 默认禁用
+       mysql_native_password、移除 SHOW MASTER STATUS / START SLAVE 等旧语法；
+       官方自 8.4.11 起不再支持 EL7，EL7 请保持 8.0 兼容分支并优先升级操作系统
      - MySQL 不支持降级：升级后无法回退到低版本（只能靠备份恢复）
   5) 验证：mysql -uroot -p -e "SELECT VERSION();" 并检查错误日志
      CentOS：tail -f /var/log/mysqld.log   Ubuntu：journalctl -u mysql -e
@@ -678,7 +680,7 @@ upgrade_docker() {
     st="$(docker inspect -f '{{.State.Health.Status}}' mysql 2>/dev/null || true)"
     if [ "${st}" = "healthy" ]; then
       ok "docker 升级完成：mysql healthy，版本 $(mcq_trim mysql 'SELECT VERSION();')"
-      log "提示：MySQL 8.0+ 新版本首次启动自动升级数据字典；如异常请查 docker logs mysql；不支持降级，回退只能靠备份"
+      log "提示：MySQL 8.x 新版本首次启动自动升级数据字典；如异常请查 docker logs mysql；不支持降级，回退只能靠备份"
       return 0
     fi
     sleep 2

@@ -4,7 +4,7 @@
 
 | 文件 | 作用 |
 | ---- | ---- |
-| `docker-compose.yml` | emqx1/emqx2/emqx3 三容器静态集群编排（镜像 `emqx/emqx:5.8.3`） |
+| `docker-compose.yml` | emqx1/emqx2/emqx3 三容器静态集群编排（镜像 `emqx/emqx:5.8.9`） |
 | `deploy.sh` | 一键部署：拉起三容器，等待三节点就绪并自动组网，打印集群状态与 Dashboard 地址 |
 | `verify.sh` | 集群验证：`cluster status` + `broker stats` + 跨节点消息路由验证（可自动化） |
 | `stop-all.sh` | 停止并彻底清理（`docker compose down -v`，会删除数据卷） |
@@ -51,7 +51,7 @@ bash stop-all.sh
 ```yaml
 services:
   emqx1:
-    image: emqx/emqx:5.8.3
+    image: emqx/emqx:5.8.9
     container_name: emqx1
     restart: unless-stopped
     environment:

@@ -1,5 +1,5 @@
 # =============================================================================
-# MySQL 8.0 一主二从 GTID 复制（Compose V2 写法，无 version 字段）
+# MySQL 8.4 LTS 一主二从 GTID 复制（Compose V2 写法，无 version 字段）
 # 宿主机端口：master 3306 / slave1 3307 / slave2 3308
 # 安全提醒：3 处 MYSQL_ROOT_PASSWORD 必须修改，且与 setup-replication.sh、
 #           verify.sh 顶部的 ROOT_PASS 保持一致
@@ -7,7 +7,7 @@
 # =============================================================================
 services:
   mysql-master:
-    image: mysql:8.0
+    image: mysql:8.4.13
     container_name: mysql-master
     restart: unless-stopped
     ports:
@@ -29,7 +29,7 @@ services:
       - mysql-repl-net
 
   mysql-slave1:
-    image: mysql:8.0
+    image: mysql:8.4.13
     container_name: mysql-slave1
     restart: unless-stopped
     ports:
@@ -50,7 +50,7 @@ services:
       - mysql-repl-net
 
   mysql-slave2:
-    image: mysql:8.0
+    image: mysql:8.4.13
     container_name: mysql-slave2
     restart: unless-stopped
     ports:

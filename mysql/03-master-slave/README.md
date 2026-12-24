@@ -1,7 +1,7 @@
 # MySQL 一主二从 GTID 复制（Docker 自动化）
 
 基于 docker compose 的一主二从方案：GTID 自动定位位点、ROW 格式 binlog、
-从库只读（read_only）+ 4 线程并行回放。**注意：不要在两个从库的 my.cnf 里开启 `super_read_only`**——实测它会阻断官方 mysql:8.0 镜像的首次初始化（`ERROR 1290`，root 密码设置失败），详见「已知问题」。
+从库只读（read_only）+ 4 线程并行回放。**注意：不要在两个从库的 my.cnf 里开启 `super_read_only`**——实测它会阻断官方 mysql 镜像的首次初始化（8.0 实测复现；8.4 镜像仍建议保持同样规避）（`ERROR 1290`，root 密码设置失败），详见「已知问题」。
 
 > 安全提醒：`docker-compose.yml` 的 3 处 `MYSQL_ROOT_PASSWORD` 与
 > `setup-replication.sh` / `verify.sh` 顶部的 `ROOT_PASS`、`REPL_PASS`
@@ -51,9 +51,9 @@ bash verify.sh
 docker compose ps      # 三个容器均为 healthy
 for c in mysql-slave1 mysql-slave2; do
   docker exec $c mysql -uroot -p'密码' -e "SHOW REPLICA STATUS\G" \
-    | grep -E "Replica_IO_Running|Replica_SQL_Running|Seconds_Behind_Master"
+    | grep -E "Replica_IO_Running|Replica_SQL_Running|Seconds_Behind_Source"
 done
-# 期望：Replica_IO_Running: Yes / Replica_SQL_Running: Yes / Seconds_Behind_Master: 0
+# 期望：Replica_IO_Running: Yes / Replica_SQL_Running: Yes / Seconds_Behind_Source: 0
 ```
 
 ## 故障演练：主库宕机
@@ -64,10 +64,10 @@ docker stop mysql-master
 docker exec mysql-slave1 mysql -uroot -p'密码' -e "SELECT COUNT(*) FROM db_repl_test.t_repl_test;"
 ```
 
-手工提升从库为主（以 slave1 为例，实际应选择 `Seconds_Behind_Master=0`
+手工提升从库为主（以 slave1 为例，实际应选择 `Seconds_Behind_Source=0`
 且 `Executed_Gtid_Set` 最新/最全的从库）：
 
-1. 确认已追平主库：`SHOW REPLICA STATUS\G` 中 `Seconds_Behind_Master=0`；
+1. 确认已追平主库：`SHOW REPLICA STATUS\G` 中 `Seconds_Behind_Source=0`；
 2. 断开复制并解除只读：
 
 ```sql
@@ -92,7 +92,7 @@ SET GLOBAL read_only = OFF;         -- 解除只读，实例转为可写
 cannot execute this statement`，`root` 密码设置失败，从库无法登录
 （`Access denied for user 'root'@'localhost'`）。
 
-**根因**：官方 `mysql:8.0` 镜像首次初始化时要执行账户管理语句
+**根因**：官方 `mysql:8.0`/`mysql:8.4` 镜像首次初始化时要执行账户管理语句
 （`ALTER USER 'root'@'localhost' IDENTIFIED BY ...`）。MySQL 的 `read_only` 对账户管理
 语句有豁免，初始化可正常完成；但 `super_read_only` **没有该豁免**，初始化必然失败。
 （2026-10-31 在 10.24.36.108 实测复现并验证。）
@@ -106,7 +106,7 @@ cannot execute this statement`，`root` 密码设置失败，从库无法登录
 （`SELECT @@SERVER_ID` 恒为 1、`@@GTID_MODE=OFF`），`CHANGE REPLICATION SOURCE ...
 SOURCE_AUTO_POSITION=1` 报 `ERROR 1777 ... @@GLOBAL.GTID_MODE = OFF`。
 
-**根因**：MySQL 8.0 的安全策略——**全局可写（o+w）的配置文件会被直接忽略**，
+**根因**：MySQL 8.x 的安全策略——**全局可写（o+w）的配置文件会被直接忽略**，
 `my_print_defaults` 会打印 `[Warning] World-writable config file ... is ignored`。
 Windows 打包/解压、scp/rz 传输常把文件权限带成 666，从而踩中。
 （2026-10-31 在 10.24.36.108 实测复现并验证。）

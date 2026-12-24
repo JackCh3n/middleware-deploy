@@ -6,7 +6,7 @@
 # =============================================================================
 # 公共节点定义（YAML 锚点，6 个服务共用）
 x-redis-node: &redis-node
-  image: redis:7.2
+  image: redis:8.12.2
   restart: unless-stopped
   command: ["redis-server", "/etc/redis/redis.conf"]
   environment:

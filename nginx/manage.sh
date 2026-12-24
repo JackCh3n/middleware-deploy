@@ -51,13 +51,13 @@ usage() {
    ./manage.sh single deploy                        安装(root，转调 01-standalone/install-nginx.sh)
    ./manage.sh single status                        版本/服务状态/worker数/HTTP响应/stub_status
    ./manage.sh single start|stop|restart|reload     systemd 服务控制
-   ./manage.sh single upgrade <版本> [-y]           源码热升级(USR2/WINCH/QUIT 不中断连接) 如: 1.27.4
+   ./manage.sh single upgrade <版本> [-y]           源码热升级(USR2/WINCH/QUIT 不中断连接) 如: 1.31.11
    ./manage.sh single verify                        加强校验(nginx -t + HTTP 200 + 响应头)
  [docker 容器]
    ./manage.sh docker deploy                        启动(02-docker docker compose up -d)
    ./manage.sh docker status                        compose ps + 容器版本 + HTTP 响应
    ./manage.sh docker start|stop|restart|reload     容器生命周期(reload=容器内 nginx -s reload)
-   ./manage.sh docker upgrade <镜像tag> [-y]        换镜像滚动重建 如: 1.27-alpine
+   ./manage.sh docker upgrade <镜像tag> [-y]        换镜像滚动重建 如: 1.31.11-alpine
    ./manage.sh docker verify                        healthy + HTTP 200 断言
  [ha 双机主备 VIP]
    ./manage.sh ha deploy master|backup [VIP] [网卡]  部署(转调 03-ha-keepalived/install-ha.sh)
@@ -69,10 +69,10 @@ usage() {
    ./manage.sh ha upgrade <版本|tag> master|backup [-y]  双机滚动升级向导(先 backup 后 master)
    ./manage.sh ha verify                            服务/VIP/HTTP 断言 + check-nginx.sh 自愈测试建议
  典型示例:
-   ./manage.sh single upgrade 1.27.4 -y             # 1.26.3 -> 1.27.4 热升级
+   ./manage.sh single upgrade 1.31.11 -y             # 1.30.9 -> 1.31.11 热升级
    ./manage.sh ha switch to-backup                  # 计划内维护，VIP 切到对端
-   ./manage.sh ha upgrade 1.27.4 backup             # 滚动升级第 1 步(BACKUP 机，业务无感)
-   ./manage.sh ha upgrade 1.27.4 master             # 滚动升级第 2 步(MASTER 机，VIP 往返)
+   ./manage.sh ha upgrade 1.31.11 backup             # 滚动升级第 1 步(BACKUP 机，业务无感)
+   ./manage.sh ha upgrade 1.31.11 master             # 滚动升级第 2 步(MASTER 机，VIP 往返)
 ==============================================================================
 EOF
 }
@@ -340,7 +340,7 @@ single_upgrade() {
     # 入口包装: 参数校验 + root + 确认，转调热升级核心流程
     local target="$1"
     if ! [[ "${target}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        die "版本号格式应为 x.y.z(如 1.27.4)，收到: ${target}"
+        die "版本号格式应为 x.y.z(如 1.31.11)，收到: ${target}"
     fi
     require_root
     step "single upgrade: 准备热升级到 nginx-${target}(USR2/WINCH/QUIT 流程)"
@@ -388,7 +388,7 @@ run_single() {
         start|stop|restart|reload) single_lifecycle "${ACTION}" ;;
         upgrade)
             if [ "$#" -lt 1 ]; then
-                die "用法: ./manage.sh single upgrade <目标版本> [-y]   例: ./manage.sh single upgrade 1.27.4"
+                die "用法: ./manage.sh single upgrade <目标版本> [-y]   例: ./manage.sh single upgrade 1.31.11"
             fi
             single_upgrade "$1"
             ;;
@@ -482,7 +482,7 @@ docker_upgrade_core() {
 docker_upgrade() {
     local tag="$1"
     if ! [[ "${tag}" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
-        die "镜像 tag 非法: ${tag}(示例: 1.27-alpine / stable-alpine)"
+        die "镜像 tag 非法: ${tag}(示例: 1.31.11-alpine / 1.30.9-alpine)"
     fi
     require_cmd docker
     step "docker upgrade: 准备将 nginx-web 切换到 nginx:${tag}"
@@ -523,7 +523,7 @@ run_docker() {
         start|stop|restart|reload) docker_lifecycle "${ACTION}" ;;
         upgrade)
             if [ "$#" -lt 1 ]; then
-                die "用法: ./manage.sh docker upgrade <镜像tag> [-y]   例: ./manage.sh docker upgrade 1.27-alpine"
+                die "用法: ./manage.sh docker upgrade <镜像tag> [-y]   例: ./manage.sh docker upgrade 1.31.11-alpine"
             fi
             docker_upgrade "$1"
             ;;
@@ -813,7 +813,7 @@ run_ha() {
             ;;
         upgrade)
             if [ "$#" -lt 2 ]; then
-                die "用法: ./manage.sh ha upgrade <目标版本|镜像tag> <master|backup> [-y]   例: ./manage.sh ha upgrade 1.27.4 backup"
+                die "用法: ./manage.sh ha upgrade <目标版本|镜像tag> <master|backup> [-y]   例: ./manage.sh ha upgrade 1.31.11 backup"
             fi
             ha_upgrade "$1" "$2"
             ;;

@@ -1,11 +1,11 @@
 # =============================================================================
-# MySQL 8.0 Docker 单机部署（Compose V2 写法，无 version 字段）
+# MySQL 8.4 LTS Docker 单机部署（Compose V2 写法，无 version 字段）
 # 启动：docker compose up -d    查看状态：docker compose ps
 # 安全提醒：文件中 2 处 ChangeMe_123 密码上线前必须修改
 # =============================================================================
 services:
   mysql:
-    image: mysql:8.0
+    image: mysql:8.4.13
     container_name: mysql
     restart: unless-stopped
     ports:

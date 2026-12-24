@@ -161,7 +161,7 @@ Redis 一键运维脚本 manage.sh
   start|stop|restart       Y        Y        Y        Y      启动/停止/重启（standalone 走 systemctl）
   failover                 -        -        Y        Y      手动故障转移（破坏性，需确认或 -y）
   backup [目录]            Y        Y        Y        Y      BGSAVE 在线备份（默认 ./backup-时间戳）
-  upgrade <版本>           Y        Y        Y        Y      升级（破坏性，需确认或 -y；版本如 7.4）
+  upgrade <版本>           Y        Y        Y        Y      升级（破坏性，需确认或 -y；版本如 8.12.2）
   verify                   Y        Y        Y        Y      status + 完整健康断言
 
 特殊参数：
@@ -176,7 +176,7 @@ Redis 一键运维脚本 manage.sh
   ./manage.sh sentinel failover                 # 哨兵手动切换（交互确认）
   ./manage.sh cluster failover 7000 -y          # 让 7000 主节点的从库接管（免确认）
   ./manage.sh <形态> backup /data/bak          # 备份到指定目录（如 cluster backup /data/bak）
-  ./manage.sh cluster upgrade 7.4 -y            # 集群滚动升级到 redis:7.4
+  ./manage.sh cluster upgrade 8.12.2 -y         # 集群滚动升级到 redis:8.12.2
   ./manage.sh sentinel verify                   # 哨兵健康断言（num-slaves=2 等）
 ==============================================================
 EOF
@@ -595,7 +595,7 @@ upgrade_cluster() {
 cmd_upgrade() {
     local ver="$1"
     [[ "${ver}" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] \
-        || error "版本号格式应为 X.Y 或 X.Y.Z（如 7.4 / 7.2.5），收到：${ver}"
+        || error "版本号格式应为 X.Y 或 X.Y.Z（如 8.12 / 8.12.2），收到：${ver}"
     confirm_or_exit "将把 ${FORM} 形态升级到 redis ${ver}（升级期间服务会重启，请避开业务高峰）"
     case "${FORM}" in
         standalone) upgrade_standalone "${ver}" ;;
@@ -702,7 +702,7 @@ case "${ACTION}" in
         ;;
     backup)   cmd_backup ;;
     upgrade)
-        [ -n "${PARAM1}" ] || error "用法：./manage.sh ${FORM} upgrade <目标版本> [-y]（版本如 7.4 或 7.2.5）"
+        [ -n "${PARAM1}" ] || error "用法：./manage.sh ${FORM} upgrade <目标版本> [-y]（版本如 8.12 或 8.12.2）"
         cmd_upgrade "${PARAM1}"
         ;;
     verify)   cmd_verify ;;

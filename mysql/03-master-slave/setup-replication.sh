@@ -51,7 +51,7 @@ fi
 
 # ------------------------- 1. 启动三个容器 -------------------------
 cd "${SCRIPT_DIR}"
-# MySQL 8.0 安全策略：**全局可写（o+w）的配置文件会被直接忽略**
+# MySQL 8.x（8.0/8.4）安全策略：**全局可写（o+w）的配置文件会被直接忽略**
 # （my_print_defaults 报 "World-writable config file ... is ignored"），
 # 表现为 server-id / gtid_mode / read_only 等全部不生效、复制搭建失败。
 # Windows 打包解压、scp 传输常把文件权限带成 666，这里统一纠正为 644。
@@ -108,9 +108,11 @@ if [ "${OK1}" -eq 1 ] && [ "${OK2}" -eq 1 ]; then
     st="$(docker exec "${s}" mysql -uroot -p"${ROOT_PASS}" -e "SHOW REPLICA STATUS\G" 2>/dev/null || true)"
     io="$(field_of "$st" 'Replica_IO_Running')"
     sq="$(field_of "$st" 'Replica_SQL_Running')"
-    sbm="$(field_of "$st" 'Seconds_Behind_Master')"
+    # MySQL 8.0.26+/8.4 字段名为 Seconds_Behind_Source，旧版本兜底 Seconds_Behind_Master
+    sbm="$(field_of "$st" 'Seconds_Behind_Source')"
+    [ -n "${sbm}" ] || sbm="$(field_of "$st" 'Seconds_Behind_Master')"
     pos="$(field_of "$st" 'Auto_Position')"
-    echo "  [${s}] Replica_IO_Running=${io}  Replica_SQL_Running=${sq}  Seconds_Behind_Master=${sbm:-NULL}  Auto_Position=${pos}"
+    echo "  [${s}] Replica_IO_Running=${io}  Replica_SQL_Running=${sq}  Seconds_Behind_Source=${sbm:-NULL}  Auto_Position=${pos}"
   done
   echo "--------------------------------------------------------------"
   log "数据级验证：bash verify.sh（在主库写入测试数据并核对两从库）"

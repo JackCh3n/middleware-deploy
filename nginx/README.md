@@ -6,9 +6,11 @@
 
 | 方案 | 目录 | 适用场景 | 特点 |
 |---|---|---|---|
-| 单机源码编译 | `01-standalone/` | 物理机/虚机、需自定义编译模块与参数 | nginx-1.26.3，systemd 托管，配置最可控 |
-| Docker 单机 | `02-docker/` | 容器化环境、快速交付与迁移 | `nginx:stable-alpine`，配置/页面/日志全部持久化挂载，带 healthcheck |
+| 单机源码编译 | `01-standalone/` | 物理机/虚机、需自定义编译模块与参数 | nginx-1.30.9，systemd 托管，配置最可控 |
+| Docker 单机 | `02-docker/` | 容器化环境、快速交付与迁移 | `nginx:1.30.9-alpine`，配置/页面/日志全部持久化挂载，带 healthcheck |
 | Keepalived 双机主备 | `03-ha-keepalived/` | 统一入口层高可用、单 VIP | VRRP VIP 秒级漂移 + nginx 存活联动自愈，支持双主互备变体（双 VIP 双活） |
+
+> 版本基线：Nginx stable **1.30.9**（源码编译与 Docker 镜像统一，镜像固定 tag `nginx:1.30.9-alpine`）；mainline 当前为 1.31.11，可用于热升级/滚动升级演练示例。
 
 ## 2. 目录结构
 
@@ -42,7 +44,7 @@ chmod +x install-nginx.sh
 ./install-nginx.sh
 ```
 
-脚本自动完成：双分支装依赖（CentOS: gcc gcc-c++ make wget pcre-devel zlib-devel openssl-devel / Ubuntu: build-essential libpcre3-dev zlib1g-dev libssl-dev）→ 创建 www 无登录用户 → 下载并编译 nginx-1.26.3 → 安装 nginx.conf 与 nginx.service → `systemctl enable --now nginx` → 自验证。
+脚本自动完成：双分支装依赖（CentOS: gcc gcc-c++ make wget pcre-devel zlib-devel openssl-devel / Ubuntu: build-essential libpcre3-dev zlib1g-dev libssl-dev）→ 创建 www 无登录用户 → 下载并编译 nginx-1.30.9 → 安装 nginx.conf 与 nginx.service → `systemctl enable --now nginx` → 自验证。
 
 **需修改项**：`install-nginx.sh` 顶部变量 `NGINX_VER` / `INSTALL_DIR` / `SRC_DIR`（改安装目录需同步修改 `nginx.service` 内路径）。
 
@@ -64,7 +66,7 @@ cd 02-docker
 docker compose up -d
 ```
 
-容器 `nginx-web`（`nginx:stable-alpine`）映射 80/443，主配置/静态页只读挂载、日志持久化到 `./logs`；healthcheck 用镜像自带 busybox wget 探测本机 80 端口。
+容器 `nginx-web`（`nginx:1.30.9-alpine`）映射 80/443，主配置/静态页只读挂载、日志持久化到 `./logs`；healthcheck 用镜像自带 busybox wget 探测本机 80 端口。
 
 **需修改项**：`docker-compose.yml` 端口映射；`conf/nginx.conf` 按需启用 443 TLS server（文件内含注释示例）。
 
@@ -158,12 +160,12 @@ chmod +x manage.sh
 | single | deploy | — | root 检测后转调 `01-standalone/install-nginx.sh` 源码安装 |
 | single | status | — | 版本 / systemd 状态 / worker 数 / HTTP 首行 / stub_status 连接数 |
 | single | start / stop / restart / reload | — | `systemctl` 服务控制 |
-| single | upgrade | `<版本>` | 源码热升级：下载 → configure（自动复用 install-nginx.sh 的 `CONFIGURE_MODULES` 同组 --with 参数，兜底 `nginx -V`）→ make → 备份旧二进制 → `make install`（旧二进制自动改名 `nginx.old`）→ `nginx -t` → USR2 拉新 master → WINCH 平滑停旧 worker → QUIT 退旧 master → 验证，如 `1.27.4` |
+| single | upgrade | `<版本>` | 源码热升级：下载 → configure（自动复用 install-nginx.sh 的 `CONFIGURE_MODULES` 同组 --with 参数，兜底 `nginx -V`）→ make → 备份旧二进制 → `make install`（旧二进制自动改名 `nginx.old`）→ `nginx -t` → USR2 拉新 master → WINCH 平滑停旧 worker → QUIT 退旧 master → 验证，如 `1.31.11` |
 | single | verify | — | `nginx -t` + HTTP 200 + Server 响应头断言 |
 | docker | deploy | — | `cd 02-docker && docker compose up -d` |
 | docker | status | — | `compose ps` + 容器内版本 + HTTP 响应 |
 | docker | start / stop / restart / reload | — | 容器生命周期；reload 为容器内 `nginx -s reload`（不重启容器） |
-| docker | upgrade | `<镜像tag>` | sed 改 compose 镜像 → `up -d --no-deps nginx-web` → 等待 healthy → 容器内 `nginx -v`，如 `1.27-alpine` |
+| docker | upgrade | `<镜像tag>` | sed 改 compose 镜像 → `up -d --no-deps nginx-web` → 等待 healthy → 容器内 `nginx -v`，如 `1.31.11-alpine` |
 | docker | verify | — | 容器 healthy + HTTP 200 + 容器内 `nginx -t` 断言 |
 | ha | deploy | `master\|backup [VIP] [网卡]` | 转调 `03-ha-keepalived/install-ha.sh` |
 | ha | status | — | keepalived/nginx 状态 + 本机角色（MASTER/BACKUP，读 keepalived.conf）+ 是否持有 VIP（`ip addr` 实测） |
@@ -175,11 +177,11 @@ chmod +x manage.sh
 
 ### 9.2 典型示例
 
-（1）单机热升级 1.26.3 → 1.27.x（连接不中断）：
+（1）单机热升级 1.30.9 → 1.31.x（stable → mainline，连接不中断）：
 
 ```bash
 ./manage.sh single status                 # 升级前快照
-./manage.sh single upgrade 1.27.4         # 需输入 yes（-y 跳过）
+./manage.sh single upgrade 1.31.11         # 需输入 yes（-y 跳过）
 ./manage.sh single verify                 # 升级后断言
 # 说明: configure 参数自动读取 01-standalone/install-nginx.sh 顶部的
 #       NGINX_USER / NGINX_GROUP / CONFIGURE_MODULES，模块清单与首次安装完全一致
@@ -202,11 +204,11 @@ chmod +x manage.sh
 ```
  node2 (BACKUP)                          node1 (MASTER，持有 VIP 192.168.10.100)
      |                                          |
-  1) ./manage.sh ha upgrade 1.27.4 backup       |
+  1) ./manage.sh ha upgrade 1.31.11 backup       |
      |   本机无 VIP，升级不影响业务             |
      |                                          |
      +--------- 脚本提示去 MASTER 机 ----------> |
-                                        2) ./manage.sh ha upgrade 1.27.4 master
+                                        2) ./manage.sh ha upgrade 1.31.11 master
                                             |   stop keepalived  -> VIP 漂到 node2
                                             |   升级本机 nginx    -> 业务此刻在 node2
                                             |   start keepalived  -> 抢占模式抢回 VIP

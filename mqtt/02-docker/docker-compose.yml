@@ -15,7 +15,7 @@
 
 services:
   emqx:
-    image: emqx/emqx:5.8.3            # 固定版本 tag，禁止使用 latest
+    image: emqx/emqx:5.8.9            # 固定版本 tag，禁止使用 latest
     container_name: emqx              # 固定容器名
     restart: unless-stopped           # 异常退出自动拉起
     ports:

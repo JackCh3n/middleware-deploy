@@ -2,14 +2,14 @@
 # =============================================================================
 # Nginx 源码编译安装脚本
 # 适用系统: CentOS 7/8/9 与 Ubuntu 20.04/22.04 双分支兼容
-# 功能: 安装 nginx-1.26.3 到 /usr/local/nginx，并安装生产配置 nginx.conf
+# 功能: 安装 nginx-1.30.9 到 /usr/local/nginx，并安装生产配置 nginx.conf
 #       与 systemd 服务 nginx.service（与本脚本同目录），最后启动并验证
 # 使用方法: 以 root 身份执行  ./install-nginx.sh
 # =============================================================================
 set -euo pipefail
 
 # ------------------------------ 可修改参数（按需调整） -----------------------
-NGINX_VER="1.26.3"                 # Nginx 版本号
+NGINX_VER="1.30.9"                 # Nginx 版本号（stable 分支）
 INSTALL_DIR="/usr/local/nginx"     # 安装目录（修改时需同步修改 nginx.service 路径）
 SRC_DIR="/usr/local/src"           # 源码包下载与编译目录
 NGINX_USER="www"                   # Nginx 运行用户（无登录权限）

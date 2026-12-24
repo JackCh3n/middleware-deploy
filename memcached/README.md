@@ -1,6 +1,6 @@
 # Memcached 运维方案总览
 
-本目录提供 Memcached 在 Linux（CentOS 7/8/9、Ubuntu 20.04/22.04）上的三种落地形态：裸机单机、Docker 单机、twemproxy + 3 节点「集群」（代理侧分片）。所有 bash 脚本均为严格模式（`set -euo pipefail`）下的完整可执行脚本；Docker 部署统一使用 Compose V2 语法、固定镜像 tag（`memcached:1.6-alpine`）、`restart: unless-stopped`、固定 container_name 与自定义 bridge 网络，并尽量配置 healthcheck。
+本目录提供 Memcached 在 Linux（CentOS 7/8/9、Ubuntu 20.04/22.04）上的三种落地形态：裸机单机、Docker 单机、twemproxy + 3 节点「集群」（代理侧分片）。所有 bash 脚本均为严格模式（`set -euo pipefail`）下的完整可执行脚本；Docker 部署统一使用 Compose V2 语法、固定镜像 tag（`memcached:1.6.47-alpine`）、`restart: unless-stopped`、固定 container_name 与自定义 bridge 网络，并尽量配置 healthcheck。
 
 ## 1. 特性与边界
 
@@ -92,7 +92,7 @@ memcached/
 ├── 01-standalone/               # 裸机单机（systemd，CentOS/Ubuntu 双分支）
 │   └── install-memcached.sh     # 一键安装+配置+自启+验证脚本
 ├── 02-docker/                   # Docker 单机
-│   └── docker-compose.yml       # memcached:1.6-alpine + healthcheck
+│   └── docker-compose.yml       # memcached:1.6.47-alpine + healthcheck
 └── 03-cluster/                  # twemproxy + 3 节点「集群」（代理侧分片）
     ├── docker-compose.yml       # mc1/mc2/mc3 + twemproxy1/twemproxy2
     ├── Dockerfile               # ubuntu:22.04 现场编译 nutcracker(twemproxy)
@@ -130,7 +130,7 @@ memcached/
 sudo ./manage.sh single deploy              # 裸机一键安装（-m 2048 -c 65536 -U 0）
 ./manage.sh cluster deploy                  # 一键构建并启动 twemproxy 分片集群
 ./manage.sh cluster stats                   # 三节点 key 分布对比（curr_items 求和校验）
-./manage.sh cluster upgrade 1.6.29-alpine   # 滚动升级 mc3→mc2→mc1 + 重建双 proxy
+./manage.sh cluster upgrade 1.6.47-alpine   # 滚动升级 mc3→mc2→mc1 + 重建双 proxy
 ./manage.sh cluster drain mc2               # 运维窗口安全摘除 mc2（换机/换内存）
 ./manage.sh cluster undrain mc2             # mc2 回归 ketama 环（冷启动，命中率短暂下降）
 ./manage.sh cluster flush                   # 清空全部缓存（逐节点直发，需输入 yes）
@@ -149,7 +149,7 @@ sudo ./manage.sh single deploy              # 裸机一键安装（-m 2048 -c 65
 | 事项 | 做法 |
 | --- | --- |
 | Docker 版本 | Kylin 自带源只有 `docker-engine 18.09` + `docker-compose 1.22(v1)`，**不支持本文的 Compose V2 写法**；改用 `download.docker.com/linux/static/stable/aarch64` 的静态包 + Compose V2 插件 |
-| 镜像准备 | 联网机器 `docker pull --platform linux/arm64 memcached:1.6-alpine` → `docker save` → 目标机 `docker load`（官方镜像有多架构变体） |
+| 镜像准备 | 联网机器 `docker pull --platform linux/arm64 memcached:1.6.47-alpine` → `docker save` → 目标机 `docker load`（官方镜像有多架构变体） |
 | 03-cluster 构建 | 原 Dockerfile 需 `apt-get`/`git clone`，**离线目标机无法现场编译**；在联网机器 `docker buildx build --platform linux/arm64`（QEMU，实测约 20 分钟）后导入，目标机 `docker compose up -d --no-build` |
 | 升级 | `upgrade` 会拉取新镜像，离线须先导入目标 tag 的镜像再执行 |
 | 宿主工具 | 麒麟最小化缺 `nc`：`yum install -y nmap-ncat`（`verify.sh` 与部分验证需要） |
