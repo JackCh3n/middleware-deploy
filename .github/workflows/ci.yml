@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  validate:
+    name: 静态校验
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 安装校验依赖
+        run: pip install pyyaml
+      - name: 执行仓库静态校验
+        run: bash scripts/ci-validate.sh
+
+  release:
+    name: 版本发布与镜像构建
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 读取版本并判断是否需要发布
+        id: ver
+        shell: bash
+        run: |
+          VER="$(tr -d ' \r\n' < VERSION)"
+          SHORT="$(printf '%s' "${GITHUB_SHA}" | cut -c1-7)"
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "short_sha=${SHORT}" >> "${GITHUB_OUTPUT}"
+          if git rev-parse -q --verify "refs/tags/v${VER}" >/dev/null 2>&1; then
+            echo "release=false" >> "${GITHUB_OUTPUT}"
+            echo "[CI] VERSION=${VER} 已存在 tag v${VER}：本次仅校验，不发布"
+          else
+            echo "release=true" >> "${GITHUB_OUTPUT}"
+            echo "[CI] VERSION=${VER} 为新版本：将打 tag、发 Release 并推送镜像"
+          fi
+
+      - name: 构建发布制品
+        if: steps.ver.outputs.release == 'true'
+        run: bash scripts/ci-release.sh "${{ steps.ver.outputs.version }}"
+
+      - name: 打 tag 并创建 GitHub Release
+        if: steps.ver.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v${VER}" -m "Release v${VER}"
+          git push origin "v${VER}"
+          gh release create "v${VER}" \
+            --title "v${VER}" \
+            --notes-file dist/RELEASE_NOTES.md \
+            "dist/middleware-deploy-${VER}.tar.gz" \
+            "dist/middleware-deploy-${VER}.tar.gz.sha256"
+
+      - name: 设置 Docker Buildx
+        if: steps.ver.outputs.release == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        if: steps.ver.outputs.release == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: 构建并推送镜像（sha-7 / latest / semver）
+        if: steps.ver.outputs.release == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/jackch3n/middleware-deploy:sha-${{ steps.ver.outputs.short_sha }}
+            ghcr.io/jackch3n/middleware-deploy:latest
+            ghcr.io/jackch3n/middleware-deploy:${{ steps.ver.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/JackCh3n/middleware-deploy
+            org.opencontainers.image.version=${{ steps.ver.outputs.version }}

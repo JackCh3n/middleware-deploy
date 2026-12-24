@@ -1,0 +1,61 @@
+# CNB 云原生构建流水线（cnb.cool）
+# 与 GitHub Actions 保持同一套逻辑：
+#   - 每次推送 main 先执行静态校验
+#   - 仅当 VERSION 对应的 tag vX.Y.Z 尚不存在（版本变化）时构建发布制品并推送镜像
+#   - 镜像同时打 sha-<7位>、latest、semver 三个 tag 到 CNB 制品库
+#   - 版本未变化时只做校验，不重复构建/推送（幂等）
+main:
+  push:
+    - name: validate-and-release
+      services:
+        - docker
+      stages:
+        - name: 静态校验与版本发布
+          script: |
+            set -euo pipefail
+            VER="$(tr -d ' \r\n' < VERSION)"
+            COMMIT_SHA="${CNB_COMMIT:-$(git rev-parse HEAD)}"
+            SHORT="$(printf '%s' "${COMMIT_SHA}" | cut -c1-7)"
+
+            # 1) 静态校验始终执行
+            bash scripts/ci-validate.sh
+
+            # 2) 判断版本是否已发布（检查本仓库与 GitHub 仓库的 tag，避免双托管重复发布）
+            TAG_EXISTS=false
+            if git ls-remote --tags origin "refs/tags/v${VER}" 2>/dev/null | grep -q "refs/tags/v${VER}"; then
+              TAG_EXISTS=true
+            fi
+            if [ "${TAG_EXISTS}" = "false" ] && \
+               git ls-remote --tags https://github.com/JackCh3n/middleware-deploy.git "refs/tags/v${VER}" 2>/dev/null | grep -q "refs/tags/v${VER}"; then
+              TAG_EXISTS=true
+            fi
+            if [ "${TAG_EXISTS}" = "true" ]; then
+              echo "[CNB] VERSION=${VER} 已存在 tag v${VER}：仅校验，跳过发布"
+              exit 0
+            fi
+
+            echo "[CNB] VERSION=${VER} 为新版本：构建制品、打 tag 并推送镜像"
+            bash scripts/ci-release.sh "${VER}"
+
+            # 3) 在当前（CNB）仓库打 tag（尽力而为，GitHub 侧由 Actions 创建 Release）
+            git tag -f "v${VER}" >/dev/null 2>&1 || true
+            if git push origin "refs/tags/v${VER}" 2>/dev/null; then
+              echo "[CNB] 已推送 tag v${VER}"
+            else
+              echo "[WARN] tag v${VER} 推送失败（可能无写权限），镜像仍按版本号发布"
+            fi
+
+            # 4) 构建并推送镜像：sha-<7位> / latest / semver 三个 tag
+            IMAGE="${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
+            docker buildx build --platform linux/amd64,linux/arm64 \
+              -t "${IMAGE}:sha-${SHORT}" \
+              -t "${IMAGE}:latest" \
+              -t "${IMAGE}:${VER}" \
+              --label "org.opencontainers.image.source=https://cnb.cool/${CNB_REPO_SLUG}" \
+              --label "org.opencontainers.image.version=${VER}" \
+              --push .
+  pull_request:
+    - name: pr-validate
+      stages:
+        - name: 静态校验
+          script: bash scripts/ci-validate.sh
