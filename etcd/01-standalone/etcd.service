@@ -1,0 +1,26 @@
+# etcd systemd 服务单元
+# install-etcd.sh 会将本文件部署到 /etc/systemd/system/etcd.service，
+# 服务以无登录系统用户 etcd 运行，读取 /etc/etcd/etcd.conf.yml 配置。
+
+[Unit]
+Description=etcd distributed reliable key-value store
+Documentation=https://etcd.io/docs/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=etcd
+Group=etcd
+WorkingDirectory=/var/lib/etcd
+ExecStart=/usr/local/bin/etcd --config-file /etc/etcd/etcd.conf.yml
+# 异常退出后自动拉起
+Restart=always
+RestartSec=5
+# 单进程文件句柄上限
+LimitNOFILE=65536
+# 首次启动/恢复数据可能较慢，不限制启动超时
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

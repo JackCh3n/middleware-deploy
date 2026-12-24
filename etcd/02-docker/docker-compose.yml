@@ -1,0 +1,69 @@
+# =============================================================================
+# etcd 单机 Docker 部署（Compose V2）
+#
+# 镜像：quay.io/coreos/etcd:v3.7.5（固定 tag，官方多架构镜像）
+# 注意：该镜像基于 distroless（无 /bin/sh、无 curl），因此：
+#   1. healthcheck 必须使用 CMD 数组，直接执行 /usr/local/bin/etcdctl；
+#   2. 容器内自带 etcd / etcdctl / etcdutl，路径均为 /usr/local/bin/；
+#   3. 镜像没有 ENTRYPOINT，command 中必须显式写出 /usr/local/bin/etcd。
+#
+# 使用：
+#   docker compose up -d
+#   docker compose ps
+#   docker exec etcd /usr/local/bin/etcdctl \
+#     --endpoints=http://127.0.0.1:2379 endpoint health
+#   说明：etcdctl 3.x 默认即 v3 API，无需设置 ETCDCTL_API（v3.7.5 会对该变量告警）。
+#
+# 离线部署（无外网测试机）：
+#   有网机器：docker pull quay.io/coreos/etcd:v3.7.5
+#             docker save -o etcd-v3.7.5.tar quay.io/coreos/etcd:v3.7.5
+#   目标机器：docker load -i etcd-v3.7.5.tar
+#             docker compose up -d
+# =============================================================================
+
+services:
+  etcd:
+    image: quay.io/coreos/etcd:v3.7.5   # 固定版本 tag，禁止使用 latest
+    container_name: etcd                # 固定容器名
+    restart: unless-stopped             # 异常退出自动拉起
+    ports:
+      - "2379:2379"                     # 客户端 API（etcdctl / HTTP）
+      - "2380:2380"                     # 节点间对等通信（单机未启用集群，保留映射便于扩展）
+    volumes:
+      - etcd-data:/var/lib/etcd         # 数据卷（member/snap/db 等，务必持久化）
+    command:
+      - /usr/local/bin/etcd             # 镜像无 ENTRYPOINT，必须包含二进制路径
+      - --name=etcd0
+      - --data-dir=/var/lib/etcd
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://127.0.0.1:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://127.0.0.1:2380
+      - --initial-cluster=etcd0=http://127.0.0.1:2380
+      - --initial-cluster-state=new
+      - --initial-cluster-token=etcd-single
+      - --auto-compaction-mode=periodic
+      - --auto-compaction-retention=1
+      - --quota-backend-bytes=2147483648
+      - --snapshot-count=10000
+      - --log-level=info
+      - --logger=zap
+      - --log-outputs=stderr
+    networks:
+      - etcd-net
+    healthcheck:
+      # distroless 镜像无 shell，只能使用 CMD 数组直接调用 etcdctl（3.x 默认 v3 API，无需 ETCDCTL_API）
+      test: ["CMD", "/usr/local/bin/etcdctl", "--endpoints=http://127.0.0.1:2379", "endpoint", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+networks:
+  etcd-net:
+    name: etcd-net
+    driver: bridge
+
+volumes:
+  etcd-data:
+    name: etcd-data

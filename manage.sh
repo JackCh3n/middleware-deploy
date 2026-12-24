@@ -15,7 +15,7 @@ set -euo pipefail
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # 支持的中间件清单（同时也是子目录名）
-MIDDLEWARES=(redis nginx mqtt mysql oracle memcached)
+MIDDLEWARES=(redis nginx mqtt mysql oracle memcached etcd minio)
 
 usage() {
   cat <<'EOF'
@@ -43,6 +43,12 @@ usage() {
  memcached single|docker|cluster                     cluster deploy            一键分片集群
                                                      cluster drain/undrain     节点摘除/回归
                                                      cluster upgrade <tag>     滚动升级
+ etcd     single|docker|cluster                      cluster deploy            一键 3 节点 Raft 集群
+                                                     cluster verify            成员/leader/跨节点读写
+                                                     upgrade <版本>            滚动升级
+ minio    single|docker|cluster                      cluster deploy            一键 4 节点分布式集群
+                                                     cluster verify            4 节点 online/对象读写
+                                                     upgrade <版本/tag>        升级镜像 tag
 --------------------------------------------------------------
  说明：
    1. -y 放在参数任意位置可跳过破坏性动作（切换/升级/清缓存等）的 yes 确认；

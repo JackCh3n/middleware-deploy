@@ -1,0 +1,51 @@
+# =============================================================================
+# etcd 单机配置文件（YAML 模板）
+# install-etcd.sh 会将本文件复制到 /etc/etcd/etcd.conf.yml，
+# 并根据 ETCD_ADVERTISE_IP 等变量替换 advertise / initial-cluster 值。
+# 注意：etcd 配置文件的键名与命令行 flag 完全一致，修改后需重启 etcd。
+# =============================================================================
+
+# ---------- 成员身份 ----------
+# 成员名称（单机默认 default；集群中每个成员必须唯一）
+name: default
+# 数据目录（member/snap/db 等，建议使用独立数据盘并纳入备份）
+data-dir: /var/lib/etcd
+
+# ---------- 客户端访问 ----------
+# 客户端监听地址：0.0.0.0:2379 允许其他机器访问；仅本机使用可改为 http://127.0.0.1:2379
+listen-client-urls: http://0.0.0.0:2379
+# 对外通告的客户端地址（成员列表/客户端发现使用，默认 127.0.0.1 或本机 IP）
+advertise-client-urls: http://127.0.0.1:2379
+
+# ---------- 节点间对等通信 ----------
+# 对等通信监听地址（集群模式节点间通过 2380 同步 Raft 日志）
+listen-peer-urls: http://0.0.0.0:2380
+# 对外通告的对等地址
+initial-advertise-peer-urls: http://127.0.0.1:2380
+# 初始集群成员列表：name=peer-url，多个成员用逗号分隔
+initial-cluster: default=http://127.0.0.1:2380
+# new=全新初始化；加入已有集群改为 existing
+initial-cluster-state: new
+# 初始集群令牌：同一集群的所有成员必须一致
+initial-cluster-token: etcd-cluster
+
+# ---------- 日志 ----------
+logger: zap
+log-level: info
+# 输出到单文件（配合下方轮转）；如需走 journald 可改为 [default] 或 [stderr]
+log-outputs: [/var/log/etcd/etcd.log]
+enable-log-rotation: true
+log-rotation-config-json: '{"maxsize": 100, "maxage": 7, "maxbackups": 5, "localtime": true, "compress": true}'
+
+# ---------- 存储与自动压缩 ----------
+# 后端数据库配额（字节）：默认 2GiB；超出后触发 NOSPACE 告警并拒绝写入
+quota-backend-bytes: 2147483648
+# 自动压缩模式：periodic=按时间周期，revision=按修订号
+auto-compaction-mode: periodic
+# periodic 模式下单位小时："1" 表示每小时压缩一次；"0" 表示关闭自动压缩
+auto-compaction-retention: "1"
+# 每 10000 次事务提交触发一次快照
+snapshot-count: 10000
+# 心跳间隔与选举超时（毫秒；配置文件中填整数）
+heartbeat-interval: 100
+election-timeout: 1000

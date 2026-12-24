@@ -1,0 +1,69 @@
+# =============================================================================
+# MinIO 单机 Docker 部署（Compose V2）
+#
+# 分发现状（2026-12 核实）：
+#   MinIO 社区版已改为 Source-Only 分发：dl.min.io 返回 410，官方不再提供预编译
+#   二进制/Docker 镜像，GitHub minio/minio 已归档（最后 tag RELEASE.2025-10-15T17-29-55Z）。
+#   因此本编排使用“本地源码构建镜像” minio/minio:RELEASE.2025-10-15T17-29-55Z：
+#     1) 联网机器：bash build-image.sh（或 docker compose build）从固定 tag 源码构建；
+#     2) 离线机器：在有网机器 docker save 后拷贝到目标机 docker load -i <文件>。
+#   pull_policy: never 表示不访问 Docker Hub；镜像缺失时 docker compose up 会尝试本地 build。
+#
+# 使用方法：
+#   1. 修改下方 MINIO_ROOT_PASSWORD（示例值 ChangeMe_123，MinIO 要求至少 8 位，必须修改）
+#   2. 准备镜像后执行：docker compose up -d
+#   3. 浏览器访问 Console：http://<宿主机IP>:9001（账号 minioadmin / 上面设置的密码）
+#      S3 API 地址：http://<宿主机IP>:9000
+#
+# 常用命令：
+#   docker compose ps                       # 查看状态（STATUS 为 healthy 即正常）
+#   docker compose logs -f minio            # 查看日志
+#   docker compose down                     # 停止并删除容器（保留数据卷 minio-data）
+#   docker exec minio minio --version       # 查看服务端版本
+#   docker exec minio mc --version          # 查看 mc 客户端版本
+# =============================================================================
+
+services:
+  minio:
+    image: minio/minio:RELEASE.2025-10-15T17-29-55Z   # 固定版本 tag（本地源码构建镜像，禁止 latest）
+    pull_policy: never                    # 不拉取远端（官方社区镜像已不可得），无本地镜像时走 build
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MINIO_VERSION: "RELEASE.2025-10-15T17-29-55Z"
+        MC_VERSION: "RELEASE.2025-08-13T08-35-41Z"
+        GOPROXY: "https://goproxy.cn,direct"
+    container_name: minio
+    restart: unless-stopped
+    environment:
+      # 根账号（【必须修改】MINIO_ROOT_PASSWORD，长度至少 8 位）
+      MINIO_ROOT_USER: "minioadmin"
+      MINIO_ROOT_PASSWORD: "ChangeMe_123"
+      # 可选：对外统一访问地址（反向代理/负载均衡时设置，必须无路径，例如 http://minio.example.com:9000）
+      # MINIO_SERVER_URL: "http://192.168.40.100:9000"
+    # 等价于：minio server /data --console-address ":9001"
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "9000:9000"                     # S3 API
+      - "9001:9001"                     # Web Console（固定端口，避免不写 --console-address 时随机端口）
+    volumes:
+      - minio-data:/data                # 对象数据（务必持久化）
+    networks:
+      - minio-net
+    healthcheck:
+      # 镜像内已安装 curl；/minio/health/live 为 MinIO 官方存活探针
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+networks:
+  minio-net:
+    name: minio-net
+    driver: bridge
+
+volumes:
+  minio-data:
+    name: minio-data
