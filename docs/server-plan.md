@@ -17,6 +17,9 @@
 | mw-ora-std | 192.168.10.32 | Oracle 19c 备库（Data Guard standby，orclstd） |
 | mw-etcd1~3 | 192.168.10.11~13（可复用 node1~3） | etcd 3 节点 Raft 集群（2379/2380） |
 | mw-minio1~4 | 192.168.10.11~14（可复用 node1~4） | MinIO 4 节点分布式集群（9000/9001） |
+| mw-kafka1~3 | 192.168.10.11~13（可复用 node1~3；生产建议独立） | Kafka 4.4 3 节点 KRaft 集群（客户端 9092，节点间内网） |
+| mw-es1~3 | 192.168.10.11~13（可复用 node1~3；生产建议独立） | Elasticsearch 9.6 3 节点集群（HTTP 9200 / transport 9300 内网） |
+| mw-kibana | 192.168.10.16（可复用 node6；与 ES 单机 Docker 同机或独立） | Kibana 9.6 Docker 单机（5601，通过 es-net 访问 elasticsearch:9200） |
 | （VIP） | 192.168.10.100 | Nginx 高可用浮动 IP（Keepalived），也可给 twemproxy 双代理复用 |
 
 ## 二、各方案机器需求（最低配置）
@@ -33,12 +36,15 @@
 | Memcached twemproxy 集群 | 1~5 台 | mc1~mc3 三节点 + 双 twemproxy（可复用 nginx 的 Keepalived VIP 做代理高可用） |
 | etcd 3 节点集群 | 1~3 台 | 演示单机 3 容器（2379/2381/2383）；生产 3 台每台 1 节点，奇数节点才有多数派 |
 | MinIO 4 节点分布式 | 1~4 台 | 演示单机 4 容器（9000~9007）；生产 4 台每台 1 节点（Erasure Coding 至少 4 节点） |
+| Kafka 3 节点 KRaft 集群 | 1~3 台 | 演示单机 3 容器 kafka1~kafka3（宿主 9092/9094/9096）；生产 3 台每台 1 节点（combined 或独立 controller，建议奇数 quorum 节点 ≥3） |
+| Elasticsearch 3 节点集群 | 1~3 台 | 演示单机 3 容器 es1~es3（宿主 9200/9202/9204）；生产 3 台每台 1 节点，需 `vm.max_map_count=262144`、禁用 swap 并规划数据盘 |
+| Kibana Docker 单机 | 1 台 | 依赖 ES 单机 Docker 的 `es-net` 与 `elasticsearch` 容器；生产按需独立部署，5601 仅运维网段 |
 
 ## 三、部署顺序建议
 
 1. 全部机器执行系统基线（时区/NTP/关闭 swap 按需/ulimit 65535/防火墙基线）。
 2. Docker 相关方案先跑 `common/install-docker.sh`。
-3. 按业务优先级逐个中间件落地：先「单机跑通 → 数据/配置迁移 → 再切集群形态」。
+3. 按业务优先级逐个中间件落地：先「单机跑通 → 数据/配置迁移 → 再切集群形态」；Kibana 依赖 ES 单机 Docker 的 `es-net`，需先启动 `elasticsearch/02-docker`（或使用同一 `es-net` 网络的 ES）。
 4. 高可用方案（哨兵/Cluster/Keepalived/主从/DG）上线后立即做一次故障演练，确认切换时间符合 RTO。
 
 ## 四、资源与容量基线
@@ -54,3 +60,6 @@
 | Memcached | 4C8G | 20G | -m 设为物理内存 50% 左右 |
 | etcd | 2C4G | 20G SSD | 默认 quota 2GiB；生产独立数据盘并定期快照 |
 | MinIO（每节点） | 4C8G | 数据盘按容量 | 4 节点 EC:2，容量利用率约 50%；生产每节点独立数据盘 |
+| Kafka（每节点） | 4C8G | 100G+ SSD（按留存） | 演示默认堆 512m；生产按吞吐调整 `KAFKA_HEAP_OPTS`，副本因子 3 / min.insync 2，3 节点容忍 1 节点故障 |
+| Elasticsearch（每节点） | 4C8G+ | 100G+ SSD（按索引） | 生产建议 16G+ 内存、堆不超过物理内存 50%，设置 `vm.max_map_count=262144`、`ulimit -n 65535`、禁用 swap；3 节点容忍 1 节点故障 |
+| Kibana | 2C4G | 20G | 演示默认/测试与 ES 共用 3.7GB 内存亦可运行；生产 4G+ 按使用规模调整，5601 仅运维网段 |

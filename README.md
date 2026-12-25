@@ -1,6 +1,6 @@
 # 中间件部署方案总库
 
-一套覆盖 **Redis / Nginx / MQTT(EMQX) / MySQL / Oracle / Memcached / etcd / MinIO** 八大常用中间件的运维部署方案库。
+一套覆盖 **Redis / Nginx / MQTT(EMQX) / MySQL / Oracle / Memcached / etcd / MinIO / Kafka / Elasticsearch / Kibana** 十一大常用中间件的运维部署方案库。
 每个中间件一个子目录（即一个独立方案），方案内按部署形态编号分级：
 **01-standalone（裸机单机）→ 02-docker（Docker 单机）→ 03/04（集群 / 高可用）**。
 
@@ -18,7 +18,8 @@ middleware-deploy/
 │   ├── memcached-arm-test-report.md  # Memcached ARM64 真机测试报告（10.192.135.51 麒麟 V10）
 │   ├── orchestration-test-report.md  # Redis/Nginx/MySQL/Oracle 编排形态真机测试报告（108 + 日本）
 │   ├── oracle-aliyun-image-test.md   # 阿里云 lhrbest Oracle 19c 镜像 108 实测报告（含 cgroup v2 绕过）
-│   └── etcd-minio-test-report.md     # etcd / MinIO 及中间件版本升级真机测试报告（100/101/102）
+│   ├── etcd-minio-test-report.md     # etcd / MinIO 及中间件版本升级真机测试报告（100/101/102）
+│   └── kafka-es-kibana-test-report.md # Kafka / Elasticsearch / Kibana 真机测试报告（100/101）
 ├── common/
 │   └── install-docker.sh      # 公共前置：Docker Engine + Compose 插件一键安装
 ├── redis/                     # Redis：单机 / Docker / 主从+哨兵 / 3主3从 Cluster
@@ -29,6 +30,9 @@ middleware-deploy/
 ├── memcached/                 # Memcached：裸机 / Docker / twemproxy 3 节点分片集群
 ├── etcd/                      # etcd：裸机单机 / Docker 单机 / 3 节点 Raft 集群
 ├── minio/                     # MinIO：裸机单机 / Docker 单机 / 4 节点分布式集群
+├── kafka/                     # Kafka 4.4.0 KRaft：裸机单机 / Docker 单机 / 3 节点集群
+├── elasticsearch/             # Elasticsearch 9.6.0：裸机单机 / Docker 单机 / 3 节点集群
+├── kibana/                    # Kibana 9.6.0：Docker（依赖 ES 单机 Docker es-net）
 ├── scripts/                   # CI 静态校验与发布制品构建脚本
 ├── .github/workflows/ci.yml   # GitHub Actions：校验 / 打 tag / Release / 镜像
 ├── .cnb.yml                   # CNB 流水线：校验 / 版本发布 / 镜像
@@ -47,6 +51,9 @@ middleware-deploy/
 | Memcached | `memcached/01-standalone`（系统源安装） | `memcached/02-docker`（`memcached:1.6.47-alpine`） | `memcached/03-cluster`（twemproxy + 3 节点 ketama 分片） | 代理分片；无持久化，故障恢复靠重建缓存 |
 | etcd | `etcd/01-standalone`（二进制 v3.7.5，systemd） | `etcd/02-docker`（`quay.io/coreos/etcd:v3.7.5`） | `etcd/03-cluster`（3 节点 Raft 静态集群） | Raft 多数派自动选主，停 1 节点仍可读写 |
 | MinIO | `minio/01-standalone`（源码构建 `RELEASE.2025-10-15T17-29-55Z`） | `minio/02-docker`（固定 tag 源码构建镜像） | `minio/03-cluster`（4 节点 Erasure Coding 分布式） | EC:2，停 1 节点仍可读写；社区版已改为 source-only 分发 |
+| Kafka | `kafka/01-standalone`（4.4.0 KRaft + systemd，自动装 Temurin JDK 21） | `kafka/02-docker`（`apache/kafka:4.4.0`） | `kafka/03-cluster`（3 节点 KRaft combined 集群，宿主端口 9092/9094/9096） | Raft 控制器多数派（3 节点容忍 1 台故障），副本因子 3 / min.insync 2；无 ZooKeeper |
+| Elasticsearch | `elasticsearch/01-standalone`（9.6.0 tarball 自带 JDK + systemd） | `elasticsearch/02-docker`（`docker.elastic.co/elasticsearch/elasticsearch:9.6.0`，容器/主机名 `elasticsearch`，网络 `es-net`） | `elasticsearch/03-cluster`（3 节点 es1~es3，HTTP 9200/9202/9204） | 3 节点 master-eligible，3 主分片 1 副本可跨节点分布；默认关闭安全仅内网演练 |
+| Kibana | —（仅 Docker 形态） | `kibana/02-docker`（`docker.elastic.co/kibana/kibana:9.6.0`，5601，外部网络 `es-net`） | — | 依赖 ES 单机 Docker（`elasticsearch:9200`），提供 Web 可视化与 `/api/status` 健康校验 |
 
 > 编号即建议的试用顺序：先单机跑通，再上 Docker，最后按容量/可用性需求选择集群方案。
 
@@ -63,6 +70,9 @@ cd nginx/03-ha-keepalived && bash install-ha.sh master 192.168.10.100 eth0   # �
 cd etcd/03-cluster && bash deploy.sh             # 一键 3 节点 etcd 集群
 cd minio/03-cluster && bash deploy.sh            # 一键 4 节点 MinIO 分布式集群
 cd minio/02-docker && bash build-image.sh        # MinIO 社区版源码构建镜像（需联网，离线机用 docker load）
+cd kafka/03-cluster && bash deploy.sh            # 一键 Kafka 4.4 3 节点 KRaft 集群
+cd elasticsearch/03-cluster && bash deploy.sh    # 一键 Elasticsearch 9.6 3 节点集群
+cd kibana && ./manage.sh docker deploy           # 先启动 elasticsearch/02-docker（提供 es-net），再启动 Kibana
 ```
 
 每个子目录 README 均包含：架构说明、部署步骤、验证命令、故障演练、参数速查。
@@ -90,6 +100,14 @@ cd minio/02-docker && bash build-image.sh        # MinIO 社区版源码构建�
 ./manage.sh etcd cluster verify           # etcd 集群 3 成员 / 1 leader / 跨节点读写校验
 ./manage.sh minio cluster deploy          # 一键 MinIO 4 节点分布式集群
 ./manage.sh minio cluster verify          # MinIO 4 节点 online / 跨节点对象读写校验
+./manage.sh kafka cluster deploy          # 一键 Kafka 3 节点 KRaft 集群 + 校验
+./manage.sh kafka cluster verify          # 3 容器 / 3 voter / 3 broker / ISR=3 / 跨节点读写
+./manage.sh kafka cluster node-stop kafka3 # Kafka 故障演练：停单节点（仍可读写）
+./manage.sh es docker deploy              # es 为 elasticsearch 别名：ES Docker 单机（es-net）
+./manage.sh elasticsearch cluster deploy  # 一键 Elasticsearch 3 节点集群 + 校验
+./manage.sh elasticsearch cluster verify  # 3 节点 / 3 主分片 1 副本 / 跨节点读写
+./manage.sh kibana docker deploy          # Docker Kibana 9.6（依赖 ES 单机 Docker 的 es-net）
+./manage.sh kibana docker verify          # Kibana healthy + /api/status available + ES 连通
 ```
 
 约定：`-y` 放参数任意位置可跳过破坏性动作（切换/升级/清缓存等）的交互确认；
@@ -100,7 +118,7 @@ cd minio/02-docker && bash build-image.sh        # MinIO 社区版源码构建�
 1. **密码必须修改**：所有脚本/编排文件中密码统一以 `ChangeMe_123` 占位并集中在文件顶部变量区，投产前逐一替换；建议入库前接入配置管理或密钥管理。
 2. **脚本规范**：bash 一律 `#!/usr/bin/env bash` + `set -euo pipefail`，中文注释，`[INFO]/[ERROR]` 进度输出，出错即停；CentOS 与 Ubuntu 双分支兼容。
 3. **容器规范**：Compose V2 写法（`docker compose`），固定镜像版本 tag，`restart: unless-stopped`，自定义 bridge 网络，固定 container_name，关键服务带 healthcheck。
-4. **防火墙原则**：只放行规划端口与来源网段（见 `docs/port-plan.md`）；Memcached/Redis 等无鉴权或弱鉴权服务严禁暴露公网。
+4. **防火墙原则**：只放行规划端口与来源网段（见 `docs/port-plan.md`）；Memcached/Redis 等无鉴权或弱鉴权服务严禁暴露公网；Kafka 默认 PLAINTEXT 无认证、ES/Kibana 默认关闭安全（`xpack.security.enabled: false`）仅用于内网/演练，生产必须启用 SASL/TLS/ACL 与 ES security/TLS/强口令并限制来源。
 5. **换行符**：脚本均为 LF。若曾在 Windows 上编辑过，执行前先 `sed -i 's/\r$//' 文件名` 或用 `dos2unix` 处理。
 
 ## 运维建议
@@ -111,17 +129,17 @@ cd minio/02-docker && bash build-image.sh        # MinIO 社区版源码构建�
 
 ## 扩展路线
 
-如需继续纳入 RabbitMQ、Kafka、Elasticsearch、ZooKeeper 等中间件，按同样的 `01-standalone / 02-docker / 03-cluster` 三段式结构在根目录新建子目录即可。
+如需继续纳入 RabbitMQ、ZooKeeper、Ceph 等中间件，按同样的 `01-standalone / 02-docker / 03-cluster` 三段式结构在根目录新建子目录即可。
 
 ## 运行环境与架构支持
 
 | 环境 | 状态 | 说明 |
 |---|---|---|
-| x86_64 + Debian/Ubuntu/CentOS | ✅ 已实测 | Memcached 全 Docker 形态在 Debian 12 上验证通过（见 `docs/memcached-test-report.md`）；etcd / MinIO 及版本升级在 CentOS 7.9（100/101/102）验证通过（见 `docs/etcd-minio-test-report.md`） |
+| x86_64 + Debian/Ubuntu/CentOS | ✅ 已实测 | Memcached 全 Docker 形态在 Debian 12 上验证通过（见 `docs/memcached-test-report.md`）；etcd / MinIO 及版本升级在 CentOS 7.9（100/101/102）验证通过（见 `docs/etcd-minio-test-report.md`）；Kafka 4.4.0 / Elasticsearch 9.6.0 / Kibana 9.6.0 在 CentOS 7.9（100/101）离线验证通过（见 `docs/kafka-es-kibana-test-report.md`） |
 | **aarch64 信创（银河麒麟 V10 / 鲲鹏 920）** | ✅ 已实测 | Memcached 全 Docker 形态在麒麟 V10 aarch64（64KB 页 / cgroup v1 / 无外网）验证通过（见 `docs/memcached-arm-test-report.md`） |
 | 信创离线环境 | 📄 有专门指南 | Docker 静态安装、arm64 镜像离线导入、跨架构构建 twemproxy：见 `docs/arm-offline-deploy.md` |
 
-> 架构要点：本库 Docker 形态依赖的官方镜像（memcached/redis/nginx/mysql/emqx/ubuntu）均有多架构变体，
+> 架构要点：本库 Docker 形态依赖的官方镜像（memcached/redis/nginx/mysql/emqx/ubuntu/kafka/elasticsearch/kibana）均有多架构变体，
 > 用 `docker pull --platform linux/arm64` 即可取得；`03-cluster` 的 twemproxy 需源码编译，
 > 离线/跨架构场景请按 `docs/arm-offline-deploy.md` 在有网机器 buildx 构建后导入。
 > **自编译 Redis（`redis/01-standalone`）在 ARM64 需注意 jemalloc 的 64KB 页陷阱**
@@ -154,7 +172,7 @@ cd minio/02-docker && bash build-image.sh        # MinIO 社区版源码构建�
 | bug 修复 / 安全补丁 / 依赖升级 | **PATCH** | 0.1.1 → 0.1.2 |
 | 纯文档 / CI 改动 | **不升版本** | — |
 
-- 当前版本：**0.2.0**（变更明细见 [`CHANGELOG.md`](CHANGELOG.md)）
+- 当前版本：**0.3.0**（变更明细见 [`CHANGELOG.md`](CHANGELOG.md)）
 - 提交信息遵循 **Conventional Commits**：`feat:` / `fix:` / `perf:` / `docs:` / `chore:`，
   破坏性变更在类型后加 `!` 或在正文写 `BREAKING CHANGE:`。
 - 版本号只在**发布**时变更，提交不升版本。一次发布的动作：更新 `VERSION` + 更新 `CHANGELOG.md` +
