@@ -3,6 +3,30 @@
 本项目的版本记录，遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 版本号唯一来源为根目录 `VERSION` 文件，git tag `vX.Y.Z` 与其保持一致，发布后不可移动。
 
+## [0.3.0] - 2026-12-25
+
+### Added
+- **新增 Kafka 方案（Apache Kafka 4.4.0，KRaft，无 ZooKeeper）**：
+  - `kafka/01-standalone`（裸机单机）：CentOS/Ubuntu 双分支、systemd、本地包优先 + 内置 SHA256 校验；系统 Java 缺失或 < 17 时自动安装 Temurin JDK 21 到 `/opt/java/temurin-21`（离线包优先）；首次使用动态 quorum `kafka-storage.sh format --standalone`，已有 `meta.properties` 跳过格式化并保留数据；末尾自动验证版本 / metadata quorum / topic 创建-produce-consume-删除。
+  - `kafka/02-docker`（Docker 单机）：`apache/kafka:4.4.0` 固定镜像，静态 voters（`1@localhost:9093`）与固定 `CLUSTER_ID`，卷 `kafka-data`，端口 9092，healthcheck 使用 `kafka-cluster.sh cluster-id`。
+  - `kafka/03-cluster`（3 节点集群）：`kafka1`/`kafka2`/`kafka3` combined 集群，网络 `kafka-cluster-net`，宿主端口 9092/9094/9096，容器内 INTERNAL 29092 / CONTROLLER 9093；默认副本因子 3、min.insync.replicas 2；`deploy.sh` 等待 3 容器 healthy + 3 voter + 3 broker 未 fenced 并调用 `verify.sh`（3 分区 3 副本 ISR=3、跨节点读写），含 `stop-all.sh`。
+  - `kafka/manage.sh`：`single|docker|cluster` 的 deploy/status/start/stop/restart/verify/upgrade；`cluster node-stop/node-start` 故障演练；docker/cluster 升级要求本地目标镜像并逐节点滚动重建（备份 compose）；single upgrade 仅打印手动步骤。
+- **新增 Elasticsearch 方案（9.6.0）**：
+  - `elasticsearch/01-standalone`（裸机单机）：官方 tarball（自带 JDK）+ systemd 非 root 用户 `elasticsearch`，配置 `/etc/elasticsearch`（`ES_PATH_CONF`、堆参数写入 `jvm.options.d/heap.options`），内置 SHA512 校验与离线包优先；自动检查并持久化 `vm.max_map_count=262144`；索引建/写/读/删验证。
+  - `elasticsearch/02-docker`（Docker 单机）：`docker.elastic.co/elasticsearch/elasticsearch:9.6.0`，容器名/主机名 `elasticsearch`，显式网络 `es-net` 与卷 `es-data`，端口 9200，curl `_cluster/health` healthcheck；默认关闭 security/enrollment/ML/GeoIP（仅内网演练）。
+  - `elasticsearch/03-cluster`（3 节点集群）：`es1`/`es2`/`es3`，网络 `es-cluster-net`，宿主端口 9200/9202/9204，`discovery.seed_hosts` / `cluster.initial_master_nodes`；`deploy.sh` + `verify.sh` 校验 3 节点、3 主分片 1 副本索引 health green、6 个 STARTED 分片、跨节点读写与清理，含 `stop-all.sh`。
+  - `elasticsearch/manage.sh`：`single|docker|cluster` 的 deploy/status/start/stop/restart/verify/upgrade、`cluster node-stop/node-start`、逐节点滚动升级；Docker 入口自动检查/设置 `vm.max_map_count`。
+- **新增 Kibana 方案（9.6.0，仅 Docker）**：`kibana/02-docker` 使用 `docker.elastic.co/kibana/kibana:9.6.0`，容器名 `kibana`，外部网络 `es-net`（依赖 ES 单机 Docker），端口 5601，healthcheck 校验 `/api/status` 的 `"level":"available"`；`kibana/manage.sh` 支持 `docker deploy/status/start/stop/restart/verify/upgrade`（检查 `es-net`、本地镜像、备份 compose）。
+- **统一入口与文档**：根 `manage.sh` 纳入 `kafka`、`elasticsearch`（支持别名 `es`）、`kibana`；更新根 `README.md`、`docs/port-plan.md`（Kafka/ES/Kibana 端口与安全红线第 6 条）、`docs/server-plan.md`（机器分配/最低机器数/资源基线）。
+- **真机测试报告**：新增 `docs/kafka-es-kibana-test-report.md`（100/101 CentOS 7.9 离线验证 Kafka / Elasticsearch / Kibana 全形态）。
+
+### Fixed
+- **Kafka 裸机 systemd 停止状态**：Kafka 4.x 收到 SIGTERM 后以退出码 143 结束，原 `kafka.service` 无 `SuccessExitStatus`，`systemctl stop kafka` 后单元变为 `failed`；新增 `SuccessExitStatus=143`，停止后为 `inactive`。
+- **Kafka 集群 quorum voter 计数**：Kafka 4.4 `CurrentVoters` 输出为带 `"id"` 的 JSON 数组，原按数字个数统计会把主机名 `kafka1/2/3` 与端口 `9093` 也计入（集群误判为 9 个 voter，部署等待超时）；改为按 `"id"` 精确计数，`deploy.sh`/`verify.sh`/`manage.sh` 集群就绪判断通过。
+- **Elasticsearch 裸机启动 keystore 权限**：ES 9.x 首次启动若配置目录缺少 `elasticsearch.keystore` 会尝试创建临时文件，而配置目录 `root:elasticsearch 0750` 对 `elasticsearch` 用户不可写，导致 systemd 启动报 `exit code 78`；安装脚本已以 `elasticsearch` 用户预创建 `elasticsearch.keystore`（`0660`）并保持配置目录 `0750`，启动与验证通过。
+- **Elasticsearch 裸机 systemd 停止状态**：ES 停止时主进程以 143 退出，原单元缺少 `SuccessExitStatus`，`systemctl stop elasticsearch` 后变为 `failed`；新增 `SuccessExitStatus=143`，停止后为 `inactive`。
+- **Compose 项目名冲突（ES + Kibana orphan 警告）**：各中间件 `02-docker`/`03-cluster` 目录 basename 相同，Compose 默认项目名相同，ES 单机与 Kibana 同机部署时 Kibana 输出 `Found orphan containers ([elasticsearch]) for this project`；5 个新 compose 顶层显式固定 `name:`（`es-single`/`es-cluster`/`kibana`/`kafka-single`/`kafka-cluster`），实测 `docker compose ls` 项目独立、无 orphan 警告，Kibana `down -v` 不影响 ES 容器、`es-data` 与 `es-net`。
+
 ## [0.2.0] - 2026-12-24
 
 ### Added
