@@ -1,0 +1,38 @@
+# =============================================================================
+# Elasticsearch 9.6.0 单机 systemd 服务单元模板（由 install-elasticsearch.sh 安装）
+# 安装路径：/etc/systemd/system/elasticsearch.service
+#
+# 说明：
+#   - Elasticsearch 禁止以 root 运行，本单元使用无登录系统用户 elasticsearch；
+#   - 官方 tarball 自带 JDK（/opt/elasticsearch/jdk），无需系统 Java 或 JAVA_HOME；
+#   - 配置目录通过 Environment=ES_PATH_CONF=/etc/elasticsearch 指定；
+#   - 堆参数写入 /etc/elasticsearch/jvm.options.d/heap.options，
+#     本单元不再重复设置 ES_JAVA_OPTS；
+#   - 限制与重启策略：LimitNOFILE=65535、LimitNPROC=4096、
+#     TimeoutStartSec=120、Restart=on-failure、RestartSec=10。
+# =============================================================================
+
+[Unit]
+Description=Elasticsearch 9.6.0 (middleware-deploy standalone)
+Documentation=https://www.elastic.co/guide/en/elasticsearch/reference/9.6/index.html
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=elasticsearch
+Group=elasticsearch
+Environment=ES_PATH_CONF=/etc/elasticsearch
+ExecStart=/opt/elasticsearch/bin/elasticsearch
+WorkingDirectory=/opt/elasticsearch
+LimitNOFILE=65535
+LimitNPROC=4096
+TimeoutStartSec=120
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=10
+# Elasticsearch 停止时主进程以 SIGTERM/143 退出，视为正常停止，避免 systemd 标成 failed
+SuccessExitStatus=143
+
+[Install]
+WantedBy=multi-user.target

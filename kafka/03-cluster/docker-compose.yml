@@ -1,0 +1,157 @@
+# =============================================================================
+# Apache Kafka 4.4.0 3 节点 KRaft 集群 —— 单机多容器演示形态
+# （生产环境请拆 3 台机器部署，改法见 README.md）
+#
+# 使用方法：
+#   1. 一键部署：bash deploy.sh（compose up -d + 等待三节点 healthy + 集群就绪 + verify.sh）
+#   2. 集群验证：bash verify.sh
+#   3. 清理环境：bash stop-all.sh（docker compose down -v，会连数据卷一起删除）
+#
+# 集群设计：
+#   - 三节点 kafka1/kafka2/kafka3 均为 combined 角色（broker,controller），
+#     同处自定义网络 kafka-cluster-net，服务名/hostname 可经 Docker DNS 相互解析；
+#   - Kafka 4.4 官方镜像只支持静态 voters，KAFKA_CONTROLLER_QUORUM_VOTERS 三个节点完全一致：
+#     1@kafka1:9093,2@kafka2:9093,3@kafka3:9093；CLUSTER_ID 三节点一致；
+#   - 每节点双 listener：
+#       INTERNAL  29092（容器内 broker 间通信，advertise kafkaN:29092）
+#       CONTROLLER 9093（KRaft 控制器选举/元数据，容器内，不映射宿主机）
+#       EXTERNAL  9092（客户端入口，advertise ${KAFKA_EXTERNAL_HOST:-127.0.0.1}:宿主机端口）
+#   - KRaft 控制器多数派 3 节点中可用 2 个；停 1 个节点仍可读写（副本因子 3、min.insync 2）。
+#
+# 宿主机客户端端口（映射到各容器 EXTERNAL 9092）：
+#   kafka1: 9092 | kafka2: 9094 | kafka3: 9096
+# 容器内端口：
+#   INTERNAL 29092（broker 间） | CONTROLLER 9093 | EXTERNAL 9092（映射自宿主机）
+#
+# 镜像：apache/kafka:4.4.0（每服务单独写 image，便于 manage.sh 逐节点滚动升级改 tag）
+# 离线部署：先 docker load -i kafka-4.4.0.tar 导入镜像，再执行 bash deploy.sh
+# =============================================================================
+
+# 公共节点定义（YAML 锚点）；image 与节点专属配置写在每个服务中
+x-kafka-common: &kafka-common
+  restart: unless-stopped
+  networks:
+    - kafka-cluster-net
+  healthcheck:
+    # 使用镜像内 Kafka 4.4 的 kafka-cluster.sh 查询本地 cluster-id，不需要 curl
+    test: ["CMD-SHELL", "/opt/kafka/bin/kafka-cluster.sh cluster-id --bootstrap-server 127.0.0.1:9092 >/dev/null 2>&1 || exit 1"]
+    interval: 10s
+    timeout: 10s
+    retries: 10
+    start_period: 30s
+
+# Compose 项目名显式固定，避免各中间件同名目录（02-docker/03-cluster）导致项目名冲突
+name: kafka-cluster
+
+services:
+  kafka1:
+    <<: *kafka-common
+    image: apache/kafka:4.4.0
+    container_name: kafka1
+    hostname: kafka1
+    ports:
+      - "9092:9092"                    # 宿主机 9092 -> kafka1 EXTERNAL 9092
+    volumes:
+      - kafka1-data:/var/lib/kafka/data
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_LISTENERS: "INTERNAL://:29092,CONTROLLER://:9093,EXTERNAL://:9092"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka1:29092,EXTERNAL://${KAFKA_EXTERNAL_HOST:-127.0.0.1}:9092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      # 官方 4.4 镜像使用静态 voters
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka1:9093,2@kafka2:9093,3@kafka3:9093"
+      CLUSTER_ID: "5L6g3nShT-eMCtK--X86sw"
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      # 集群内部主题副本 3、最小 ISR 2（容忍 1 节点故障）
+      KAFKA_DEFAULT_REPLICATION_FACTOR: "3"
+      KAFKA_MIN_INSYNC_REPLICAS: "2"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: "3"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: "2"
+      KAFKA_NUM_PARTITIONS: "3"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"
+
+  kafka2:
+    <<: *kafka-common
+    image: apache/kafka:4.4.0
+    container_name: kafka2
+    hostname: kafka2
+    ports:
+      - "9094:9092"                    # 宿主机 9094 -> kafka2 EXTERNAL 9092
+    volumes:
+      - kafka2-data:/var/lib/kafka/data
+    environment:
+      KAFKA_NODE_ID: "2"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_LISTENERS: "INTERNAL://:29092,CONTROLLER://:9093,EXTERNAL://:9092"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka2:29092,EXTERNAL://${KAFKA_EXTERNAL_HOST:-127.0.0.1}:9094"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka1:9093,2@kafka2:9093,3@kafka3:9093"
+      CLUSTER_ID: "5L6g3nShT-eMCtK--X86sw"
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      KAFKA_DEFAULT_REPLICATION_FACTOR: "3"
+      KAFKA_MIN_INSYNC_REPLICAS: "2"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: "3"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: "2"
+      KAFKA_NUM_PARTITIONS: "3"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"
+
+  kafka3:
+    <<: *kafka-common
+    image: apache/kafka:4.4.0
+    container_name: kafka3
+    hostname: kafka3
+    ports:
+      - "9096:9092"                    # 宿主机 9096 -> kafka3 EXTERNAL 9092
+    volumes:
+      - kafka3-data:/var/lib/kafka/data
+    environment:
+      KAFKA_NODE_ID: "3"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_LISTENERS: "INTERNAL://:29092,CONTROLLER://:9093,EXTERNAL://:9092"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka3:29092,EXTERNAL://${KAFKA_EXTERNAL_HOST:-127.0.0.1}:9096"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka1:9093,2@kafka2:9093,3@kafka3:9093"
+      CLUSTER_ID: "5L6g3nShT-eMCtK--X86sw"
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      KAFKA_DEFAULT_REPLICATION_FACTOR: "3"
+      KAFKA_MIN_INSYNC_REPLICAS: "2"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: "3"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: "2"
+      KAFKA_NUM_PARTITIONS: "3"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"
+
+networks:
+  kafka-cluster-net:
+    # 与 02-docker 的 kafka-net 有意区分，避免两套方案同机部署时网络冲突
+    name: kafka-cluster-net
+    driver: bridge
+
+volumes:
+  kafka1-data:
+    name: kafka1-data
+  kafka2-data:
+    name: kafka2-data
+  kafka3-data:
+    name: kafka3-data

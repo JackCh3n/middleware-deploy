@@ -1,0 +1,124 @@
+# =============================================================================
+# Elasticsearch 9.6.0 3 节点集群 —— 单机多容器演示形态
+# （生产环境请拆 3 台机器部署，改法见 README.md）
+#
+# 使用方法：
+#   1. 一键部署：bash deploy.sh（检查/设置 vm.max_map_count + compose up -d
+#                + 等待三节点 healthy + 等待集群 3 节点就绪 + verify.sh）
+#   2. 集群验证：bash verify.sh
+#   3. 清理环境：bash stop-all.sh（docker compose down -v，会连数据卷一起删除）
+#
+# 集群设计：
+#   - 三节点 es1/es2/es3 同处自定义网络 es-cluster-net，服务名/hostname 可经 Docker DNS 互解；
+#   - cluster.name=es-cluster，node.name=es1/es2/es3；
+#   - discovery.seed_hosts="es1,es2,es3"（默认 transport 9300）；
+#   - cluster.initial_master_nodes="es1,es2,es3"（仅首次引导集群使用，三节点一致）；
+#   - 内网演练关闭 security / enrollment / ML / GeoIP 在线下载，堆 512m；
+#   - healthcheck 使用 curl 查询本节点 http://127.0.0.1:9200/_cluster/health?local=true
+#     （每节点本地存活探针，不依赖集群是否已完成选主）；
+#   - 启动前宿主机必须满足 vm.max_map_count >= 262144
+#     （deploy.sh / manage.sh 会自动检查/设置并持久化到 /etc/sysctl.d/99-elasticsearch.conf）。
+#
+# 宿主机客户端端口（均映射到各容器 9200）：
+#   es1: 9200 | es2: 9202 | es3: 9204
+# 容器内端口：
+#   HTTP 9200 | transport 9300（节点间通信，不映射宿主机）
+#
+# 镜像：docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+#       （每个服务单独写 image，便于 manage.sh 逐节点滚动升级改 tag）
+# 离线部署：先 docker load -i elasticsearch-9.6.0.tar 导入镜像，再执行 bash deploy.sh
+# =============================================================================
+
+# 公共节点定义（YAML 锚点）；image 与节点专属配置写在每个服务中
+x-es-common: &es-common
+  restart: unless-stopped
+  networks:
+    - es-cluster-net
+  healthcheck:
+    # 镜像内含 /usr/bin/curl；local=true 查询本节点本地视图，作为每节点存活探针
+    test: ["CMD-SHELL", "curl -fsS 'http://127.0.0.1:9200/_cluster/health?local=true' >/dev/null 2>&1 || exit 1"]
+    interval: 10s
+    timeout: 10s
+    retries: 15
+    start_period: 45s
+
+# Compose 项目名显式固定，避免各中间件同名目录（02-docker/03-cluster）导致项目名冲突
+name: es-cluster
+
+services:
+  es1:
+    <<: *es-common
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0   # 固定 tag，便于逐节点升级
+    container_name: es1
+    hostname: es1
+    ports:
+      - "9200:9200"                    # 宿主机 9200 -> es1 HTTP 9200
+    volumes:
+      - es1-data:/usr/share/elasticsearch/data
+    environment:
+      cluster.name: es-cluster
+      node.name: es1
+      discovery.seed_hosts: "es1,es2,es3"               # 通过 Docker DNS 解析，默认 transport 9300
+      cluster.initial_master_nodes: "es1,es2,es3"        # 首次引导的候选 master 节点
+      network.host: 0.0.0.0
+      xpack.security.enabled: "false"                    # 内网演练关闭安全认证（生产必须开启）
+      xpack.security.enrollment.enabled: "false"
+      xpack.ml.enabled: "false"
+      ingest.geoip.downloader.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+
+  es2:
+    <<: *es-common
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0   # 固定 tag，便于逐节点升级
+    container_name: es2
+    hostname: es2
+    ports:
+      - "9202:9200"                    # 宿主机 9202 -> es2 HTTP 9200
+    volumes:
+      - es2-data:/usr/share/elasticsearch/data
+    environment:
+      cluster.name: es-cluster
+      node.name: es2
+      discovery.seed_hosts: "es1,es2,es3"
+      cluster.initial_master_nodes: "es1,es2,es3"
+      network.host: 0.0.0.0
+      xpack.security.enabled: "false"
+      xpack.security.enrollment.enabled: "false"
+      xpack.ml.enabled: "false"
+      ingest.geoip.downloader.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+
+  es3:
+    <<: *es-common
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0   # 固定 tag，便于逐节点升级
+    container_name: es3
+    hostname: es3
+    ports:
+      - "9204:9200"                    # 宿主机 9204 -> es3 HTTP 9200
+    volumes:
+      - es3-data:/usr/share/elasticsearch/data
+    environment:
+      cluster.name: es-cluster
+      node.name: es3
+      discovery.seed_hosts: "es1,es2,es3"
+      cluster.initial_master_nodes: "es1,es2,es3"
+      network.host: 0.0.0.0
+      xpack.security.enabled: "false"
+      xpack.security.enrollment.enabled: "false"
+      xpack.ml.enabled: "false"
+      ingest.geoip.downloader.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+
+networks:
+  es-cluster-net:
+    # 与 02-docker 的 es-net 有意区分，避免两套方案同机部署时网络冲突
+    name: es-cluster-net
+    driver: bridge
+
+volumes:
+  es1-data:
+    name: es1-data
+  es2-data:
+    name: es2-data
+  es3-data:
+    name: es3-data

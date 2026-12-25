@@ -2,10 +2,13 @@
 # =============================================================================
 # 中间件部署方案库 —— 根目录统一运维入口
 #
-# 作用：把六个中间件各自的 manage.sh 统一到一个入口，任意目录一条命令操作：
+# 作用：把十一个中间件各自的 manage.sh 统一到一个入口，任意目录一条命令操作：
 #   ./manage.sh redis   cluster deploy        # 等价于 cd redis && ./manage.sh cluster deploy
 #   ./manage.sh mysql     ms switchover -y    # 一键主从无损切换
 #   ./manage.sh oracle    dg failover         # DG 故障接管
+#   ./manage.sh kafka     cluster deploy      # 一键 Kafka 3 节点 KRaft 集群
+#   ./manage.sh es        docker deploy       # es 为 elasticsearch 别名，启动 ES Docker 单机
+#   ./manage.sh kibana    docker deploy       # 启动 Kibana（依赖 ES 单机 Docker 的 es-net）
 #   ./manage.sh help                          # 打印全局用法矩阵
 #
 # 形态与动作由各中间件自己的 manage.sh 定义与校验，本脚本只做转发。
@@ -15,7 +18,7 @@ set -euo pipefail
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # 支持的中间件清单（同时也是子目录名）
-MIDDLEWARES=(redis nginx mqtt mysql oracle memcached etcd minio)
+MIDDLEWARES=(redis nginx mqtt mysql oracle memcached etcd minio kafka elasticsearch kibana)
 
 usage() {
   cat <<'EOF'
@@ -49,6 +52,14 @@ usage() {
  minio    single|docker|cluster                      cluster deploy            一键 4 节点分布式集群
                                                      cluster verify            4 节点 online/对象读写
                                                      upgrade <版本/tag>        升级镜像 tag
+ kafka    single|docker|cluster                      cluster deploy            一键 3 节点 KRaft 集群
+                                                     cluster verify            3 broker/ISR/跨节点读写
+                                                     upgrade <版本>            滚动升级(需本地镜像)
+ elasticsearch                                     deploy/status/verify      单机与 3 节点集群
+ (别名 es) single|docker|cluster                    cluster node-stop/start   故障演练启停单节点
+                                                     upgrade <版本>            逐节点滚动升级(需本地镜像)
+ kibana   docker                                     docker deploy             依赖 ES 单机 Docker(es-net)
+                                                     docker verify             容器/API/ES 连通校验
 --------------------------------------------------------------
  说明：
    1. -y 放在参数任意位置可跳过破坏性动作（切换/升级/清缓存等）的 yes 确认；
@@ -66,6 +77,11 @@ fi
 
 MW="${1}"
 shift
+
+# 兼容别名：es -> elasticsearch
+if [[ "${MW}" == "es" ]]; then
+  MW="elasticsearch"
+fi
 
 # 校验中间件名
 VALID=0

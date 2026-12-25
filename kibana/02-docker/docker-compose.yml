@@ -1,0 +1,76 @@
+# =============================================================================
+# Kibana 9.6.0 单机 Docker 部署（Compose V2，仅 Docker 形态）
+#
+# 镜像：docker.elastic.co/kibana/kibana:9.6.0（固定 tag，禁止 latest）
+#   - 官方镜像 Entrypoint=/bin/tini --，Cmd=/usr/local/bin/kibana-docker，User=1000，
+#     暴露 5601/tcp；镜像内含 /usr/bin/curl 与 /usr/bin/bash（healthcheck 使用 curl 与 grep）；
+#   - 离线加载镜像后大小约 1.68GB。
+# 依赖：
+#   - 必须先在 elasticsearch/02-docker 启动 Elasticsearch 9.6.0 单机 Docker
+#     （容器名/主机名 elasticsearch，网络 es-net，端口 9200，内网演练关闭 security）；
+#   - 本 compose 通过外部网络 es-net（external: true）访问 http://elasticsearch:9200，
+#     不创建/不删除 es-net；部署前用 docker network inspect es-net 确认存在，不存在时提示
+#     先执行：cd elasticsearch && ./manage.sh docker deploy
+#     （或 cd elasticsearch/02-docker && docker compose up -d）。
+# 说明：
+#   - 服务名/容器名/主机名均为 kibana；仅映射宿主机 5601；
+#   - 数据卷 kibana-data 显式 name: kibana-data，挂载到 /usr/share/kibana/data；
+#   - ELASTICSEARCH_HOSTS 必须是 JSON 数组字符串（YAML 用单引号保留内部双引号）；
+#   - TELEMETRY_ENABLED=false 关闭遥测，离线环境友好；
+#   - healthcheck 调用 /api/status 校验 overall level=available（实测 HTTP 200 且响应体含
+#     "level":"available"，约 22 秒可访问；healthcheck start_period=60s）；
+#   - 日志中可能出现 plugins.securitySolution.threatIntel（找不到 .elser-2-elasticsearch
+#     推断端点）、entityAnalytics.migration 等后台 ERROR/WARN，因演练环境关闭 ML/推断端点/
+#     无认证导致，不影响 overall level=available，可忽略或后续按需关闭相关功能。
+#
+# 使用：
+#   docker compose up -d
+#   docker compose ps          # 等待 STATUS 为 Up (healthy)
+#   curl -fsS http://127.0.0.1:5601/api/status
+#   docker exec kibana curl -fsS http://elasticsearch:9200/_cluster/health
+#   浏览器访问：http://<宿主机IP>:5601
+#
+# 离线部署（无外网测试机）：
+#   有网机器：docker pull docker.elastic.co/kibana/kibana:9.6.0
+#            docker save -o kibana-9.6.0.tar docker.elastic.co/kibana/kibana:9.6.0
+#   目标机器：docker load -i kibana-9.6.0.tar
+#            docker compose up -d
+# =============================================================================
+
+# Compose 项目名显式固定，避免各中间件同名目录（02-docker/03-cluster）导致项目名冲突
+name: kibana
+
+services:
+  kibana:
+    image: docker.elastic.co/kibana/kibana:9.6.0    # 固定版本 tag，禁止使用 latest
+    container_name: kibana                         # 固定容器名（manage.sh 按此名操作）
+    hostname: kibana                               # 容器主机名
+    restart: unless-stopped                        # 异常退出自动拉起
+    ports:
+      - "5601:5601"                                # Kibana Web/API（仅建议对运维网段开放）
+    volumes:
+      - kibana-data:/usr/share/kibana/data         # Kibana 持久化数据（保存对象/配置/缓存）
+    environment:
+      SERVER_NAME: kibana                          # server.name
+      SERVER_HOST: "0.0.0.0"                       # 容器内监听所有地址（由 compose 端口映射对外）
+      # 必须是 JSON 数组字符串（外层单引号保留内部双引号），指向 es-net 内的 ES 容器
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+      TELEMETRY_ENABLED: "false"                   # 关闭遥测，离线环境友好
+    networks:
+      - es-net
+    healthcheck:
+      # 镜像含 /usr/bin/curl 与 grep；/api/status 返回 200 且 JSON 含 "level":"available"
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5601/api/status | grep -q '\"level\":\"available\"' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+
+networks:
+  es-net:
+    external: true                                 # 复用 elasticsearch/02-docker 创建的 es-net，不在此创建
+    name: es-net                                   # 外部网络必须显式 name: es-net
+
+volumes:
+  kibana-data:
+    name: kibana-data                              # 显式卷名，便于备份与清理

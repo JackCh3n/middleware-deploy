@@ -1,0 +1,33 @@
+# =============================================================================
+# Elasticsearch 9.6.0 单机配置模板（install-elasticsearch.sh 替换占位符后生成）
+# 生成位置：/etc/elasticsearch/elasticsearch.yml（root:elasticsearch 0640）
+#
+# 说明：
+#   - 内网演练默认关闭 security / enrollment / ML / GeoIP 在线下载，
+#     仅适用于隔离内网/测试环境；生产必须开启认证、TLS 与强口令并限制来源。
+#   - 单机使用 discovery.type: single-node，本节点自身即 master，不参与其他节点组网。
+#   - 堆内存参数由 /etc/elasticsearch/jvm.options.d/heap.options 提供（ES_JAVA_OPTS）。
+# =============================================================================
+
+cluster.name: __CLUSTER_NAME__
+node.name: __NODE_NAME__
+
+# 单机发现模式：不与其他节点组网，也不执行 master 选举
+discovery.type: single-node
+
+# 网络监听：默认 0.0.0.0（可用 ES_HTTP_HOST 覆盖）
+# HTTP 9200 / 内部 transport 9300
+network.host: __HTTP_HOST__
+http.port: __HTTP_PORT__
+transport.port: __TRANSPORT_PORT__
+
+# 数据与日志目录
+path.data: __DATA_DIR__
+path.logs: __LOG_DIR__
+
+# 内网演练：关闭 9.6 默认开启的安全功能（生产必须改为 true 并配置 TLS/强口令/用户）
+xpack.security.enabled: false
+xpack.security.enrollment.enabled: false
+# 测试机 3.7GB 内存、离线环境：关闭 ML 与 GeoIP 在线数据库下载
+xpack.ml.enabled: false
+ingest.geoip.downloader.enabled: false

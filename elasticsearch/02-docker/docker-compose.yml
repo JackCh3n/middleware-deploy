@@ -1,0 +1,69 @@
+# =============================================================================
+# Elasticsearch 9.6.0 单机 Docker 部署（Compose V2）
+#
+# 镜像：docker.elastic.co/elasticsearch/elasticsearch:9.6.0（固定 tag，禁止 latest）
+#   - 官方镜像基于 CentOS/Rocky 类系统，Entrypoint=/bin/tini -- /usr/local/bin/docker-entrypoint.sh，
+#     Cmd=eswrapper，User=1000:0，暴露 9200/9300，镜像内含 /usr/bin/curl；
+#   - 配置可直接使用带点环境变量（discovery.type / xpack.security.* 等）。
+# 说明：
+#   - 服务名/容器名/主机名均为 elasticsearch（Kibana 通过 es-net 访问 elasticsearch:9200）；
+#   - 网络 es-net 显式 name: es-net，供 Kibana 方案以 external 方式接入；
+#   - 数据卷 es-data 显式 name: es-data，挂载到 /usr/share/elasticsearch/data；
+#   - 仅映射 9200（HTTP）；9300（transport）不映射宿主机；
+#   - 内网演练默认关闭 security / enrollment / ML / GeoIP 在线下载，堆 512m；
+#   - 启动前宿主机必须满足 vm.max_map_count >= 262144
+#     （manage.sh docker deploy 会自动检查/设置并持久化到 /etc/sysctl.d/99-elasticsearch.conf）。
+#
+# 使用：
+#   docker compose up -d
+#   docker compose ps          # 约 26 秒后 STATUS 为 Up (healthy)
+#   curl -fsS http://127.0.0.1:9200/
+#   curl -fsS http://127.0.0.1:9200/_cluster/health?pretty
+#
+# 离线部署（无外网测试机）：
+#   有网机器：docker pull docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+#            docker save -o elasticsearch-9.6.0.tar docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+#   目标机器：docker load -i elasticsearch-9.6.0.tar
+#            docker compose up -d
+# =============================================================================
+
+# Compose 项目名显式固定，避免各中间件同名目录（02-docker/03-cluster）导致项目名冲突
+name: es-single
+
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0   # 固定版本 tag，禁止使用 latest
+    container_name: elasticsearch               # 固定容器名（Kibana 方案按此名解析）
+    hostname: elasticsearch                     # 容器主机名与容器名一致
+    restart: unless-stopped                     # 异常退出自动拉起
+    ports:
+      - "9200:9200"                             # HTTP API（transport 9300 仅容器内使用，不映射）
+    volumes:
+      - es-data:/usr/share/elasticsearch/data   # 数据卷（务必持久化）
+    environment:
+      # 带点键名由官方入口脚本直接转换为 elasticsearch.yml 配置
+      discovery.type: single-node               # 单机发现模式
+      xpack.security.enabled: "false"           # 内网演练关闭安全认证（生产必须开启）
+      xpack.security.enrollment.enabled: "false" # 关闭自动 enrollment（避免写配置/证书）
+      xpack.ml.enabled: "false"                 # 3.7GB 内存/离线环境关闭 ML
+      ingest.geoip.downloader.enabled: "false"  # 离线环境禁止 GeoIP 数据库下载
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"         # JVM 堆（测试机内存有限）
+    networks:
+      - es-net
+    healthcheck:
+      # 镜像内含 /usr/bin/curl；等待 health 达到 yellow（单机 0 副本索引可为 yellow）
+      test: ["CMD-SHELL", "curl -fsS 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 45s
+
+networks:
+  es-net:
+    # 必须显式 name: es-net，供 Kibana 方案以 external 网络接入
+    name: es-net
+    driver: bridge
+
+volumes:
+  es-data:
+    name: es-data

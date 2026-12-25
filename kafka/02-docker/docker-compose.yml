@@ -1,0 +1,83 @@
+# =============================================================================
+# Apache Kafka 4.4.0 单机 Docker 部署（Compose V2，KRaft 模式，无 ZooKeeper）
+#
+# 镜像：apache/kafka:4.4.0（固定 tag，官方镜像，基于 eclipse-temurin:25-jre-alpine）
+# 说明：
+#   - 官方镜像入口自动根据 KAFKA_* 环境变量生成配置并完成 KRaft format；
+#   - Kafka 4.4 官方镜像仅支持静态 voters，必须设置 KAFKA_CONTROLLER_QUORUM_VOTERS；
+#     单机固定为 1@localhost:9093，CLUSTER_ID 固定为 5L6g3nShT-eMCtK--X86sw（所有节点一致）；
+#   - 数据目录 /var/lib/kafka/data 挂载命名卷 kafka-data；
+#   - healthcheck 使用镜像内 Kafka 4.4 新工具 kafka-cluster.sh cluster-id
+#     （kafka-broker-api-versions.sh 已废弃会告警，不使用；镜像无 curl，也不依赖 curl）。
+#
+# 使用：
+#   docker compose up -d
+#   docker compose ps
+#   docker exec kafka /opt/kafka/bin/kafka-metadata-quorum.sh \
+#     --bootstrap-server 127.0.0.1:9092 describe --status
+#   远程访问：KAFKA_ADVERTISE_HOST=<宿主机可达IP> docker compose up -d --force-recreate
+#
+# 离线部署（无外网测试机）：
+#   有网机器：docker pull apache/kafka:4.4.0
+#             docker save -o kafka-4.4.0.tar apache/kafka:4.4.0
+#   目标机器：docker load -i kafka-4.4.0.tar
+#             docker compose up -d
+# =============================================================================
+
+# Compose 项目名显式固定，避免各中间件同名目录（02-docker/03-cluster）导致项目名冲突
+name: kafka-single
+
+services:
+  kafka:
+    image: apache/kafka:4.4.0          # 固定版本 tag，禁止使用 latest
+    container_name: kafka              # 固定容器名
+    restart: unless-stopped            # 异常退出自动拉起
+    ports:
+      - "9092:9092"                    # 客户端 PLAINTEXT（控制器 9093 仅容器内使用，不映射）
+    volumes:
+      - kafka-data:/var/lib/kafka/data # 数据卷（KRaft 元数据 + 消息日志，务必持久化）
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      # 单机同时监听客户端 9092 与控制器 9093（容器内）
+      KAFKA_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      # 对外通告地址：默认 127.0.0.1；远程访问请设置 KAFKA_ADVERTISE_HOST=<宿主机IP>
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://${KAFKA_ADVERTISE_HOST:-127.0.0.1}:9092"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      # 官方 4.4 镜像只支持静态 voters；单机为 1@localhost:9093
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@localhost:9093"
+      # 固定集群 ID（所有节点必须一致；Kafka 4.4 镜像要求 22 位 base64url 字符串）
+      CLUSTER_ID: "5L6g3nShT-eMCtK--X86sw"
+      KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+      # 单机内部主题副本与最小 ISR 均为 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      # 关闭自动建 topic，默认新建分区数 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_NUM_PARTITIONS: "1"
+      # JVM 堆内存（可按宿主机内存调整）
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"
+    networks:
+      - kafka-net
+    healthcheck:
+      # 使用镜像内 Kafka 4.4 的 kafka-cluster.sh 查询 cluster-id，不需要 curl
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-cluster.sh cluster-id --bootstrap-server 127.0.0.1:9092 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+networks:
+  kafka-net:
+    name: kafka-net
+    driver: bridge
+
+volumes:
+  kafka-data:
+    name: kafka-data

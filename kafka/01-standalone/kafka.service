@@ -1,0 +1,31 @@
+# Kafka systemd 服务单元
+# install-kafka.sh 会将本文件部署到 /etc/systemd/system/kafka.service，
+# 服务以无登录系统用户 kafka 运行，环境变量读取 /etc/kafka/kafka.env，
+# 配置文件为 /etc/kafka/server.properties（KRaft 单机 broker+controller）。
+
+[Unit]
+Description=Apache Kafka server (KRaft standalone)
+Documentation=https://kafka.apache.org/documentation/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kafka
+Group=kafka
+# 运行环境：JAVA_HOME、KAFKA_HEAP_OPTS、LOG_DIR=/var/log/kafka
+EnvironmentFile=/etc/kafka/kafka.env
+WorkingDirectory=/var/lib/kafka
+ExecStart=/opt/kafka/bin/kafka-server-start.sh /etc/kafka/server.properties
+# 异常退出后自动拉起（正常 systemctl stop 不触发）
+Restart=on-failure
+RestartSec=5
+# Kafka 4.x 收到 SIGTERM 后以 143 退出，视为正常停止，避免 systemd 显示 failed
+SuccessExitStatus=143
+# 单进程文件句柄上限
+LimitNOFILE=65535
+# 等待 Kafka 优雅关闭的最长时间（秒）
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target
