@@ -98,9 +98,13 @@ usage() {
   ./manage.sh cluster node-start kafka3
   ./manage.sh cluster upgrade 4.5.0 -y      # Docker 三节点滚动升级（需先 docker load 新镜像）
   ./manage.sh docker upgrade v4.5.0         # Docker 单机换镜像升级（需确认或 -y）
-  # 裸机二进制 3 节点集群（在三台机器上分别执行 deploy）：
+  # 裸机二进制 3 节点集群（三台分别执行；第 1 台生成 cluster id，后两台必须传入同一个）：
+  # 第 1 台：
   sudo KAFKA_CLUSTER_NODES="kafka1=192.168.10.11,kafka2=192.168.10.12,kafka3=192.168.10.13" \
        ./manage.sh cluster-binary deploy
+  # 第 2/3 台（<cluster-id> 取第 1 台 /etc/kafka/cluster.id）：
+  sudo KAFKA_CLUSTER_NODES="kafka1=192.168.10.11,kafka2=192.168.10.12,kafka3=192.168.10.13" \
+       KAFKA_CLUSTER_ID="<cluster-id>" ./manage.sh cluster-binary deploy
   ./manage.sh cluster-binary verify         # 3 voter / 3 broker / 3 分区 3 副本 ISR=3 / 跨节点读写
   ./manage.sh cluster-binary status         # 本机 systemd + 集群 metadata quorum/broker 状态
   ./manage.sh cluster-binary restart        # 重启本机 kafka 节点

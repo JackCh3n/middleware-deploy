@@ -75,6 +75,7 @@ cd kafka/03-cluster && bash deploy.sh            # 一键 Kafka 4.4 Docker 3 节
 # 裸机二进制集群（每台机器分别执行 install 脚本；节点列表三台/四台一致）
 cd etcd/04-cluster-binary && sudo ETCD_CLUSTER_NODES="etcd1=192.168.10.11,etcd2=192.168.10.12,etcd3=192.168.10.13" bash install-etcd-node.sh
 cd kafka/04-cluster-binary && sudo KAFKA_CLUSTER_NODES="kafka1=192.168.10.11,kafka2=192.168.10.12,kafka3=192.168.10.13" bash install-kafka-node.sh
+# 注意：Kafka 仅第 1 台不传 KAFKA_CLUSTER_ID；第 2/3 台必须追加 KAFKA_CLUSTER_ID="<第 1 台 /etc/kafka/cluster.id>"
 cd redis/05-cluster-binary && sudo REDIS_CLUSTER_NODES="redis1=192.168.10.11,redis2=192.168.10.12,redis3=192.168.10.13" bash install-redis-node.sh
 # Redis 三台安装完成后在任意一台建群并验证：
 cd redis/05-cluster-binary && sudo bash create-cluster.sh && bash verify.sh
