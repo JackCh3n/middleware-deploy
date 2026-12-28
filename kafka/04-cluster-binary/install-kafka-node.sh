@@ -568,15 +568,18 @@ write_java_profile() {
   mv -f "${tmp}" "${JAVA_PROFILE_FILE}"
 }
 
-expected_java_sha256() {  # $1=jdk_arch（x64 / aarch64 / 空）
+expected_java_sha256() {  # $1=jdk_arch（x64 / aarch64 / 空） $2=JDK 压缩包路径
+  local arch="${1:-}" jdk_file="${2:-}"
   if [ -n "${JAVA_SHA256:-}" ]; then
     printf '%s' "${JAVA_SHA256}" | tr '[:upper:]' '[:lower:]'
     return 0
   fi
-  case "${1:-}" in
-    x64) printf '%s' "${JAVA_X64_SHA256}" ;;
-    *)   printf '%s' "" ;;
-  esac
+  # 仅对内置的 Temurin 官方包使用内置 SHA256；Tencent Kona 等其它发行版包不套用该值
+  if [ "${arch}" = "x64" ] && [ -n "${jdk_file}" ] && [ "$(basename "${jdk_file}")" = "${JAVA_X64_TARBALL}" ]; then
+    printf '%s' "${JAVA_X64_SHA256}"
+    return 0
+  fi
+  printf '%s' ""
 }
 
 install_temurin_jdk() {
@@ -601,7 +604,9 @@ install_temurin_jdk() {
     info "使用指定的本地 JDK 安装包：${jdk_tarball}"
   else
     for candidate in "${SCRIPT_DIR}"/OpenJDK21U-jdk_*linux_hotspot*.tar.gz \
-                     "${SRC_ROOT}"/OpenJDK21U-jdk_*linux_hotspot*.tar.gz; do
+                     "${SCRIPT_DIR}"/TencentKona*.tar.gz \
+                     "${SRC_ROOT}"/OpenJDK21U-jdk_*linux_hotspot*.tar.gz \
+                     "${SRC_ROOT}"/TencentKona*.tar.gz; do
       [ -f "${candidate}" ] || continue
       case "${candidate}" in
         *"${jdk_arch:-__NONE__}"*|*"${KAFKA_ARCH}"*)
@@ -643,16 +648,16 @@ install_temurin_jdk() {
       *) jdk_arch="" ;;
     esac
   fi
-  verify_tarball "${jdk_tarball}" "$(expected_java_sha256 "${jdk_arch}")" "${JAVA_SKIP_CHECKSUM:-0}" "Temurin JDK 安装包"
+  verify_tarball "${jdk_tarball}" "$(expected_java_sha256 "${jdk_arch}" "${jdk_tarball}")" "${JAVA_SKIP_CHECKSUM:-0}" "JDK 安装包"
 
-  info "解压 Temurin JDK ${JAVA_TARGET_VERSION} 到临时目录..."
+  info "解压 JDK 到临时目录..."
   mkdir -p "${java_extract_dir}"
   tar --no-same-owner -xzf "${jdk_tarball}" -C "${java_extract_dir}" || error "JDK 解压失败：${jdk_tarball}"
   java_bin_found="$(find "${java_extract_dir}" -maxdepth 4 -type f -path '*/bin/java' | head -n 1 || true)"
   [ -n "${java_bin_found}" ] || error "JDK 解压后未找到 bin/java，请检查安装包：${jdk_tarball}"
   jdk_src_dir="$(cd "$(dirname "$(dirname "${java_bin_found}")")" && pwd)"
 
-  info "安装 Temurin JDK 到 ${JAVA_DIR}..."
+  info "安装 JDK 到 ${JAVA_DIR}..."
   install -d -m 0755 /opt/java
   rm -rf "${JAVA_DIR}"
   if ! mv "${jdk_src_dir}" "${JAVA_DIR}"; then

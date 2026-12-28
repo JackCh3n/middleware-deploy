@@ -4,7 +4,7 @@
 
 > 当前版本：**Apache Kafka 4.4.0**，KRaft 模式（**无 ZooKeeper**，元数据由 Kafka 自身控制器 quorum 管理）。
 > 官方二进制包：`kafka_2.13-4.4.0.tgz`（`https://downloads.apache.org/kafka/4.4.0/kafka_2.13-4.4.0.tgz`，SHA256 `5d46df16e8dbd228fed83c3e6fc4306916cf3d9156184a7fc2462e9ad9711a7d`）。
-> 运行依赖：Java **17/21/25**（官方支持，推荐 21/25）；缺失或低于 17 时裸机脚本自动安装 Temurin JDK 21.0.13.1+2 到 `/opt/java/temurin-21`。
+> 运行依赖：Java **17/21/25**（官方支持，推荐 21/25）；缺失或低于 17 时裸机脚本自动安装 Temurin JDK 21.0.13.1+2 到 `/opt/java/temurin-21`；也支持 **Tencent Kona JDK 21.0.13.1**（OpenJDK 21 发行版）：已有解压目录用 `JAVA_HOME` 指定，或通过 `JAVA_TARBALL=/path/TencentKona*.tar.gz`（放到脚本同目录/`/usr/local/src/` 也可自动发现）安装。
 > Docker 镜像：`apache/kafka:4.4.0`（固定 tag，基于 `eclipse-temurin:25-jre-alpine`，入口 `/etc/kafka/docker/run`，数据目录 `/var/lib/kafka/data`）。
 
 ## 1. 目录结构
@@ -90,12 +90,13 @@ bash verify.sh
 详见 [`01-standalone/README.md`](01-standalone/README.md)。要点：
 
 - `install-kafka.sh` 支持 CentOS/RHEL 7/8/9、银河麒麟 Kylin V10（yum 分支）与 Ubuntu 20.04/22.04（apt 分支）；已有所需工具时离线不访问软件源；
-- 优先使用本地离线包：`KAFKA_TARBALL` → 脚本同目录 → `/usr/local/src/`；JDK 包：`JAVA_TARBALL` → 脚本同目录/ `/usr/local/src/OpenJDK21U-jdk_*linux_hotspot*.tar.gz`；均未找到时才下载；
+- 优先使用本地离线包：`KAFKA_TARBALL` → 脚本同目录 → `/usr/local/src/`；JDK 包：`JAVA_TARBALL` → 脚本同目录/`/usr/local/src/` 下的 `OpenJDK21U-jdk_*linux_hotspot*.tar.gz` 或 `TencentKona*.tar.gz`；均未找到时才下载 Temurin；
 - 单机 KRaft 采用**动态 quorum**：`server.properties` 中 `process.roles=broker,controller`、`node.id=1`、`controller.quorum.bootstrap.servers=<advertise_ip>:9093`；
 - 首次初始化：`kafka-storage.sh random-uuid` 生成 cluster id（保存 `/etc/kafka/cluster.id`），再 `kafka-storage.sh format --standalone -t <id> -c /etc/kafka/server.properties`；数据目录已有 `meta.properties` 时跳过 format，重装不破坏数据；
 - 生成 `/etc/kafka/kafka.env`（`JAVA_HOME`、`KAFKA_HEAP_OPTS`、`LOG_DIR=/var/log/kafka`）与 `/etc/kafka/server.properties`（0640 root:kafka），安装 `kafka.service`（`User=kafka`、`Restart=on-failure`、`SuccessExitStatus=143`（Kafka 4.x 收到 SIGTERM 以 143 退出，正常停止不标 failed）、`LimitNOFILE=65535`、`TimeoutStopSec=120`）并 `enable` + `restart`；
 - 安装末尾自动验证：`kafka-topics.sh --version`、`kafka-metadata-quorum.sh describe --status`（ClusterId/LeaderId）、创建 topic、produce、consume 校验、删除 topic；
 - 常见环境变量：`KAFKA_VER=4.4.0`、`KAFKA_TARBALL`、`KAFKA_DOWNLOAD_URL`、`KAFKA_ADVERTISE_IP`、`KAFKA_HEAP_OPTS`、`JAVA_TARBALL`、`JAVA_DOWNLOAD_URL`、`JAVA_HOME`、`WAIT_TIMEOUT=90`、`KAFKA_SHA256`/`KAFKA_SKIP_CHECKSUM`、`JAVA_SHA256`/`JAVA_SKIP_CHECKSUM`。
+- **Tencent Kona JDK 21.0.13.1 使用要点**：① 已解压 Kona：`JAVA_HOME=/opt/TencentKona-21.0.13.1`（或确保其 `bin/java` 在 PATH），脚本检测到 Java ≥17 后直接写入 `/etc/kafka/kafka.env`；② 用压缩包：`JAVA_TARBALL=/path/TencentKona*.tar.gz`，或把 `TencentKona*.tar.gz` 放到脚本同目录/`/usr/local/src/`，脚本解压安装到 `/opt/java/temurin-21` 并写 `/etc/profile.d/kafka-java.sh`；③ 内置 Temurin SHA256 仅对 Temurin 官方文件名生效，Kona 包不套用（默认告警并做 tar 完整性检查），需要强校验时设置 `JAVA_SHA256=<Kona 包 sha256>`。
 
 ## 5. 02-docker Docker 单机
 
@@ -152,10 +153,10 @@ docker exec kafka /opt/kafka/bin/kafka-cluster.sh cluster-id --bootstrap-server 
   bash verify.sh
   # 或统一入口：./manage.sh cluster-binary verify
   ```
-- `install-kafka-node.sh`：root 校验 → 解析/校验 `KAFKA_CLUSTER_NODES` 并匹配本机 → 离线包优先（`KAFKA_TARBALL` → 脚本同目录 → `/usr/local/src`，否则下载）并做 SHA256 校验 → 检查/自动安装 Temurin JDK 21 → 停止旧 `kafka` 服务并检查 9092/9093 端口 → 安装 `/opt/kafka`（保留数据目录）→ 生成 `/etc/kafka/kafka.env`、`/etc/kafka/server.properties`、`/etc/kafka/cluster.env` → 首次执行 `kafka-storage.sh format -t <同一 cluster id> -c /etc/kafka/server.properties`（静态 voters 使用普通 `format`，不是 `--standalone`；已有 `meta.properties` 跳过）→ 安装 `kafka.service` 并启动；
+- `install-kafka-node.sh`：root 校验 → 解析/校验 `KAFKA_CLUSTER_NODES` 并匹配本机 → 离线包优先（`KAFKA_TARBALL` → 脚本同目录 → `/usr/local/src`，否则下载）并做 SHA256 校验 → 检查 Java（≥17 直接使用，支持 `JAVA_HOME` 指向 Tencent Kona JDK 21；否则安装本地/下载 JDK，自动发现 `TencentKona*.tar.gz`，不套用内置 Temurin SHA256，可用 `JAVA_SHA256` 指定校验值）→ 停止旧 `kafka` 服务并检查 9092/9093 端口 → 安装 `/opt/kafka`（保留数据目录）→ 生成 `/etc/kafka/kafka.env`、`/etc/kafka/server.properties`、`/etc/kafka/cluster.env` → 首次执行 `kafka-storage.sh format -t <同一 cluster id> -c /etc/kafka/server.properties`（静态 voters 使用普通 `format`，不是 `--standalone`；已有 `meta.properties` 跳过）→ 安装 `kafka.service` 并启动；
 - `verify.sh`：自动读取 `/etc/kafka/cluster.env`（或 `server.properties` 的 voters 行）解析三节点并加载 `JAVA_HOME` → metadata quorum 3 voter/leader 且包含三个节点 `IP:9093` → `kafka-cluster.sh api-versions` 三节点均已注册且 `isFenced=false` 数量=3 → 创建 3 分区 3 副本测试 topic 并校验 `PartitionCount=3`/`ReplicationFactor=3`/3 个分区 Replicas 与 ISR 均为 3 → 节点 1 生产 3 条、节点 3 消费 3 条并核对内容 → 删除测试 topic（trap 失败尽量清理）；
 - 集群默认副本因子 3 / `min.insync.replicas=2` / `num.partitions=3`，容忍 1 个节点故障（控制器多数派 2/3）；
-- 离线安装：把 `kafka_2.13-4.4.0.tgz` 与（系统 Java 不满足时的）JDK 包放到 `/usr/local/src/` 或 `04-cluster-binary/`；其他环境变量与离线说明见子目录 README；
+- 离线安装：把 `kafka_2.13-4.4.0.tgz` 与（系统 Java 不满足时的）JDK 包（Temurin `OpenJDK21U-*` 或 Tencent Kona `TencentKona*.tar.gz`）放到 `/usr/local/src/` 或 `04-cluster-binary/`；其他环境变量与离线说明见子目录 README；
 - 相关端口与安全要求同裸机单机：`9092/tcp` 客户端、`9093/tcp` 控制器（仅节点互信）；默认 PLAINTEXT 无认证仅限内网/测试。
 
 ## 8. 统一运维入口 manage.sh

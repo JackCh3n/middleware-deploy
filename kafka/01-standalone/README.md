@@ -3,7 +3,7 @@
 本目录提供 Kafka 4.4.0 在 Linux 裸机上的单机部署脚本：**KRaft 模式（无 ZooKeeper）**，单节点同时承担 `broker,controller` 角色，使用 Kafka 4.4 推荐的**动态 quorum**（`controller.quorum.bootstrap.servers` + `kafka-storage.sh format --standalone`），由 systemd 托管为 `kafka` 服务。
 
 - Kafka 版本：**4.4.0**，二进制包 `kafka_2.13-4.4.0.tgz`
-- 运行依赖：Java 17/21/25（官方支持，推荐 21/25）；系统无 Java 或主版本 < 17 时，脚本自动安装 **Temurin JDK 21.0.13.1+2** 到 `/opt/java/temurin-21`
+- 运行依赖：Java 17/21/25（官方支持，推荐 21/25）；系统无 Java 或主版本 < 17 时，脚本自动安装 **Temurin JDK 21.0.13.1+2** 到 `/opt/java/temurin-21`；也支持 **Tencent Kona JDK 21.0.13.1**（OpenJDK 21 发行版）：已解压目录用 `JAVA_HOME` 指定，或通过 `JAVA_TARBALL=/path/TencentKona*.tar.gz` 由脚本安装
 - 兼容系统：CentOS/RHEL 7/8/9（yum 分支）、银河麒麟 Kylin V10（yum 分支）、Ubuntu 20.04/22.04（apt 分支），要求 systemd 环境
 - 默认端口：客户端 `9092`（PLAINTEXT）、KRaft 控制器 `9093`（CONTROLLER，容器/裸机监听）
 
@@ -18,7 +18,7 @@ sudo bash install-kafka.sh
 
 1. 校验 root、模板文件、版本号，识别操作系统（yum / apt 双分支）并检查基础工具（已有工具时不访问软件源，适配离线）；
 2. 定位本地 Kafka 压缩包（优先 `KAFKA_TARBALL` → 脚本同目录 → `/usr/local/src/`），未找到才下载；校验压缩包完整性与 SHA256（4.4.0 内置官方值）；
-3. 检查 Java：`JAVA_HOME` 或系统 `java` 主版本 ≥ 17 直接使用；否则定位本地 JDK 包（`JAVA_TARBALL` → 脚本同目录通配符 `OpenJDK21U-jdk_*linux_hotspot*.tar.gz` → `/usr/local/src/`），未找到才下载；安装到 `/opt/java/temurin-21` 并写 `/etc/profile.d/kafka-java.sh`；
+3. 检查 Java：`JAVA_HOME` 或系统 `java` 主版本 ≥ 17 直接使用（可指向 Tencent Kona JDK 21 解压目录）；否则定位本地 JDK 包（`JAVA_TARBALL` → 脚本同目录/`/usr/local/src/` 通配符 `OpenJDK21U-jdk_*linux_hotspot*.tar.gz` 或 `TencentKona*.tar.gz`），未找到才下载 Temurin；解压安装到 `/opt/java/temurin-21`（目录名沿用兼容）并写 `/etc/profile.d/kafka-java.sh`；
 4. 停止已有 `kafka` 服务并检查 `9092`/`9093` 端口；
 5. 解压 Kafka 到临时目录，安装到 `/opt/kafka`（替换旧二进制，保留 `/var/lib/kafka/data` 数据）；
 6. 创建系统用户/组 `kafka`，创建 `/etc/kafka`、`/var/lib/kafka/data`、`/var/log/kafka` 并设置权限；
@@ -43,7 +43,8 @@ sudo bash install-kafka.sh
 
 - 若机器已有 Java 17/21/25（例如系统 OpenJDK 21），可只准备 Kafka 包，不会使用 JDK 包；
 - 若系统只有 Java 8/11，脚本会安装 `/opt/java/temurin-21` 并写入 `/etc/kafka/kafka.env`；
-- 脚本本地搜索 JDK 包使用通配符 `OpenJDK21U-jdk_*linux_hotspot*.tar.gz`，文件名需保持官方命名；
+- 脚本本地搜索 JDK 包使用通配符 `OpenJDK21U-jdk_*linux_hotspot*.tar.gz` 与 `TencentKona*.tar.gz`，文件名需保持发行版命名；
+- **Tencent Kona JDK 21.0.13.1**：Kafka 4.4 官方支持 Java 21，Kona 21.0.13.1 属 OpenJDK 21 发行版可直接运行；内置 SHA256 仅对内置 Temurin x64 官方文件名生效，Kona 包不套用该值（默认输出告警并通过 `tar -tzf` 完整性检查），需要强校验时设置 `JAVA_SHA256=<Kona 包 sha256>`；
 - 未找到本地包且无法下载时，脚本会输出离线指引后退出；
 - 离线验证示例：`sha256sum /usr/local/src/kafka_2.13-4.4.0.tgz /usr/local/src/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz`。
 
@@ -54,6 +55,12 @@ sudo bash install-kafka.sh
 # 或显式指定包路径
 sudo KAFKA_TARBALL=/usr/local/src/kafka_2.13-4.4.0.tgz \
      JAVA_TARBALL=/usr/local/src/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz \
+     bash install-kafka.sh
+
+# 使用 Tencent Kona JDK 21.0.13.1（二选一：直接指定已解压 JAVA_HOME，或指定 JDK 压缩包）
+sudo JAVA_HOME=/opt/TencentKona-21.0.13.1 bash install-kafka.sh
+sudo KAFKA_TARBALL=/usr/local/src/kafka_2.13-4.4.0.tgz \
+     JAVA_TARBALL=/usr/local/src/TencentKona-21.0.13.1-x86_64.tar.gz \
      bash install-kafka.sh
 ```
 
@@ -70,10 +77,10 @@ sudo KAFKA_TARBALL=/usr/local/src/kafka_2.13-4.4.0.tgz \
 | `KAFKA_HEAP_OPTS` | `-Xms512m -Xmx512m` | Kafka JVM 堆参数，写入 `/etc/kafka/kafka.env` |
 | `KAFKA_SHA256` | 4.4.0 内置值 | 覆盖 Kafka 包 SHA256（64 位 hex） |
 | `KAFKA_SKIP_CHECKSUM` | `0` | 设为 `1` 跳过 Kafka SHA256（仍做 tar 完整性检查） |
-| `JAVA_HOME` | 空 | 指定优先使用的 Java（要求 ≥ 17）；脚本会把最终使用的路径写入 `kafka.env` |
-| `JAVA_TARBALL` | 空 | 指定本地 JDK 压缩包路径（系统 Java 不满足时使用） |
+| `JAVA_HOME` | 空 | 指定优先使用的 Java（要求 ≥ 17；可指向 Tencent Kona JDK 21 解压目录）；脚本会把最终使用的路径写入 `kafka.env` |
+| `JAVA_TARBALL` | 空 | 指定本地 JDK 压缩包路径（支持 Temurin `OpenJDK21U-*` 与 Tencent Kona `TencentKona*.tar.gz`；系统 Java 不满足时使用） |
 | `JAVA_DOWNLOAD_URL` | Adoptium 地址 | 覆盖 Temurin JDK 下载地址 |
-| `JAVA_SHA256` | x64 内置值 | 覆盖 JDK 包 SHA256；arm64 未内置校验值，会告警并通过完整性检查 |
+| `JAVA_SHA256` | 仅 Temurin x64 官方包内置 | 覆盖 JDK 包 SHA256；仅对内置 Temurin x64 官方文件名使用内置值，Tencent Kona/arm64 等其它包未内置时告警并通过 `tar` 完整性检查，可用本变量指定强校验值 |
 | `JAVA_SKIP_CHECKSUM` | `0` | 设为 `1` 跳过 JDK SHA256 |
 | `WAIT_TIMEOUT` | `90` | 等待 Kafka 就绪超时（秒） |
 
