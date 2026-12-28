@@ -89,7 +89,7 @@ bash verify.sh
 
 详见 [`01-standalone/README.md`](01-standalone/README.md)。要点：
 
-- `install-kafka.sh` 支持 CentOS/RHEL 7/8/9 与 Ubuntu 20.04/22.04 双分支；已有所需工具时离线不访问软件源；
+- `install-kafka.sh` 支持 CentOS/RHEL 7/8/9、银河麒麟 Kylin V10（yum 分支）与 Ubuntu 20.04/22.04（apt 分支）；已有所需工具时离线不访问软件源；
 - 优先使用本地离线包：`KAFKA_TARBALL` → 脚本同目录 → `/usr/local/src/`；JDK 包：`JAVA_TARBALL` → 脚本同目录/ `/usr/local/src/OpenJDK21U-jdk_*linux_hotspot*.tar.gz`；均未找到时才下载；
 - 单机 KRaft 采用**动态 quorum**：`server.properties` 中 `process.roles=broker,controller`、`node.id=1`、`controller.quorum.bootstrap.servers=<advertise_ip>:9093`；
 - 首次初始化：`kafka-storage.sh random-uuid` 生成 cluster id（保存 `/etc/kafka/cluster.id`），再 `kafka-storage.sh format --standalone -t <id> -c /etc/kafka/server.properties`；数据目录已有 `meta.properties` 时跳过 format，重装不破坏数据；

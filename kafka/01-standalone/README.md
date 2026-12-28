@@ -4,7 +4,7 @@
 
 - Kafka 版本：**4.4.0**，二进制包 `kafka_2.13-4.4.0.tgz`
 - 运行依赖：Java 17/21/25（官方支持，推荐 21/25）；系统无 Java 或主版本 < 17 时，脚本自动安装 **Temurin JDK 21.0.13.1+2** 到 `/opt/java/temurin-21`
-- 兼容系统：CentOS/RHEL 7/8/9（yum 分支）、Ubuntu 20.04/22.04（apt 分支），要求 systemd 环境
+- 兼容系统：CentOS/RHEL 7/8/9（yum 分支）、银河麒麟 Kylin V10（yum 分支）、Ubuntu 20.04/22.04（apt 分支），要求 systemd 环境
 - 默认端口：客户端 `9092`（PLAINTEXT）、KRaft 控制器 `9093`（CONTROLLER，容器/裸机监听）
 
 ## 1. 一键安装

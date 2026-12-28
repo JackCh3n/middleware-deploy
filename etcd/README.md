@@ -1,6 +1,6 @@
 # etcd 运维方案总览（v3.7.5）
 
-本目录提供 etcd 在 Linux（CentOS 7/8/9、Ubuntu 20.04/22.04 双分支兼容）上的四种落地形态：
+本目录提供 etcd 在 Linux（CentOS/RHEL 7/8/9、银河麒麟 Kylin V10、Ubuntu 20.04/22.04 双分支兼容）上的四种落地形态：
 **裸机单机（systemd）→ Docker 单机 → Docker 3 节点 Raft 集群 → 裸机二进制 3 节点 Raft 集群**。所有脚本遵循仓库统一规范：
 `#!/usr/bin/env bash` + `set -euo pipefail`、中文注释、`[INFO]/[ERROR]` 输出、固定镜像 tag、Compose V2 写法。
 
@@ -50,15 +50,16 @@ sudo bash 01-standalone/install-etcd.sh
 ```
 
 脚本自动完成：
-1. 识别 CentOS/Ubuntu 双分支并检查依赖（离线环境检测到已有所需命令即跳过包管理器）；
-2. 定位或下载 `etcd-v3.7.5-linux-amd64.tar.gz`（优先本地：脚本同目录、`/usr/local/src/`，其次 `ETCD_TARBALL`，最后官方 release URL）；
+1. 识别 yum（CentOS/RHEL/Kylin V10）/ apt（Ubuntu）双分支并检查依赖（离线环境检测到已有所需命令即跳过包管理器）；
+2. 定位或下载 `etcd-v3.7.5-linux-<arch>.tar.gz`（按 `uname -m` 自动选择 amd64/arm64，均内置 SHA256；优先本地：脚本同目录、`/usr/local/src/`，其次 `ETCD_TARBALL`，最后官方 release URL）；
 3. 校验压缩包完整性 / SHA256 → 解压安装 `etcd`、`etcdctl`、`etcdutl` 到 `/usr/local/bin`；
 4. 创建无登录系统用户 `etcd`，目录 `/var/lib/etcd`（0700）、`/etc/etcd`（0750）、`/var/log/etcd`（0750）；
 5. 生成 `/etc/etcd/etcd.conf.yml`（按本机 IP 写入 advertise / initial-cluster，可用 `ETCD_ADVERTISE_IP` 覆盖）；
 6. 安装 `/etc/systemd/system/etcd.service` 并 `enable --now`；
 7. 等待 2379 就绪，执行 `endpoint health` + `put/get/del` + `member list` 自验证。
 
-离线安装：把 `etcd-v3.7.5-linux-amd64.tar.gz` 放到 `/usr/local/src/` 或脚本同目录（或
+离线安装：把对应架构的 `etcd-v3.7.5-linux-amd64.tar.gz`（x86_64）或
+`etcd-v3.7.5-linux-arm64.tar.gz`（ARM64/麒麟 V10）放到 `/usr/local/src/` 或脚本同目录（或
 `ETCD_TARBALL=/path/xxx.tar.gz`），再执行脚本即可跳过下载。
 
 常用环境变量：`ETCD_VER=3.7.5`、`ETCD_ARCH=amd64|arm64`、`ETCD_ADVERTISE_IP=127.0.0.1`、
@@ -168,7 +169,7 @@ docker start etcd1                      # 恢复后自动追上并回归
   ```
 - `install-etcd-node.sh`：root 校验 → 解析/校验 `ETCD_CLUSTER_NODES`（恰好 3 个 `name=IPv4`）并匹配本机 → 离线包优先（脚本同目录/`/usr/local/src`，`ETCD_TARBALL` 可指定）+ SHA256 校验 → 安装 `etcd/etcdctl/etcdutl` → 生成 `/etc/etcd/etcd.conf.yml`（`initial-cluster` 三台一致）→ 安装 `etcd.service` 并启动 → 等待本机 `2379` 监听；
 - `verify.sh`：从 `/etc/etcd/etcd.conf.yml` 解析节点（可用 `ETCD_CLUSTER_NODES` 覆盖）→ 3/3 `endpoint health --cluster` → 3 个 `started` 成员 → 恰好 1 个 leader（逐节点 `endpoint status -w fields`）→ 跨节点 put/get 一致并清理测试 key；
-- 离线安装：把 `etcd-v3.7.5-linux-amd64.tar.gz` 放到 `/usr/local/src/` 或 `04-cluster-binary/`；其他环境变量见子目录 README；
+- 离线安装：按架构把 `etcd-v3.7.5-linux-amd64.tar.gz` 或 `etcd-v3.7.5-linux-arm64.tar.gz` 放到 `/usr/local/src/` 或 `04-cluster-binary/`；其他环境变量见子目录 README；
 - 相关端口与安全要求同 `01-standalone` / `03-cluster`：`2379/tcp` 应用/运维网段，`2380/tcp` 仅三节点互信；默认 HTTP 无认证仅限内网/测试。
 
 ## 7. 统一运维入口 manage.sh

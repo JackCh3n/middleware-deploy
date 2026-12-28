@@ -49,14 +49,14 @@
 
 ## 3. 部署前准备
 
-1. 准备 **3 台** Linux 机器（CentOS/RHEL 7/8/9 或 Ubuntu 20.04/22.04），systemd 运行，root 或 sudo 权限；
+1. 准备 **3 台** Linux 机器（CentOS/RHEL 7/8/9、银河麒麟 Kylin V10 或 Ubuntu 20.04/22.04），systemd 运行，root 或 sudo 权限；
 2. 三台机器之间放通：客户端/节点通信 `9092/tcp`、控制器 `9093/tcp`（**仅内网/节点与可信应用网段**，不要暴露公网）；
 3. 三台机器都放置本目录（含 `install-kafka-node.sh`、`server.properties`、`kafka.service`、`verify.sh`）；
 4. 确定三台机器可达 IP，例如 `192.168.10.11/12/13`，准备一致的节点列表字符串（三台必须相同）：
    ```bash
    KAFKA_CLUSTER_NODES="kafka1=192.168.10.11,kafka2=192.168.10.12,kafka3=192.168.10.13"
    ```
-5. 离线环境：把 `kafka_2.13-4.4.0.tgz` 与 `OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz`（仅当系统 Java 缺失或 < 17 时需要）放到 `/usr/local/src/` 或本目录；也可用 `KAFKA_TARBALL=/path/...`、`JAVA_TARBALL=/path/...` 指定。
+5. 离线环境：把 `kafka_2.13-4.4.0.tgz` 与对应架构的 JDK（x86_64：`OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz`；ARM64：`OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13.1_2.tar.gz`，仅当系统 Java 缺失或 < 17 时需要）放到 `/usr/local/src/` 或本目录；也可用 `KAFKA_TARBALL=/path/...`、`JAVA_TARBALL=/path/...` 指定。
 
 | 离线文件 | 下载地址 | SHA256 |
 | --- | --- | --- |

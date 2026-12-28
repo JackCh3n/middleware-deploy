@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# etcd 裸机单机一键安装脚本（CentOS 7/8/9 + Ubuntu 20.04/22.04 双分支兼容）
+# etcd 裸机单机一键安装脚本（CentOS/RHEL 7/8/9、Kylin V10、Ubuntu 20.04/22.04 双分支兼容）
 #
 # 版本：默认 etcd v3.7.5（官方 GitHub release 静态二进制，无 glibc 版本依赖）
 # 流程：系统/依赖检查 → 定位或下载 tarball → SHA256/完整性校验 → 解压到临时目录
@@ -115,8 +115,21 @@ case "${OS_ID}" in
         ;;
     esac
     ;;
+  kylin)
+    # 银河麒麟 V10（yum/RPM 体系）；VERSION_ID 可能是 V10 / 10 / 10SPx
+    KYLIN_MAJOR="${OS_VER#[Vv]}"
+    KYLIN_MAJOR="${KYLIN_MAJOR%%[!0-9]*}"
+    case "${KYLIN_MAJOR}" in
+      10)
+        PKG_MGR="yum"
+        ;;
+      *)
+        error "仅支持 Kylin V10，当前版本：${OS_VER:-未知}"
+        ;;
+    esac
+    ;;
   *)
-    error "不支持的操作系统：${OS_ID:-未知}（仅支持 ubuntu / centos|rhel|rocky|almalinux|ol）"
+    error "不支持的操作系统：${OS_ID:-未知}（仅支持 ubuntu / centos|rhel|rocky|almalinux|ol / kylin V10）"
     ;;
 esac
 

@@ -44,14 +44,14 @@
 
 ## 3. 部署前准备
 
-1. 准备 **3 台** Linux 机器（CentOS/RHEL 7/8/9 或 Ubuntu 20.04/22.04），systemd 运行，root 或 sudo 权限；
+1. 准备 **3 台** Linux 机器（CentOS/RHEL 7/8/9、银河麒麟 Kylin V10 或 Ubuntu 20.04/22.04），systemd 运行，root 或 sudo 权限；
 2. 三台机器之间放通：客户端 `2379/tcp`（应用/运维网段）、对等 `2380/tcp`（**仅三节点内网互信**）；
 3. 三台机器都放置本目录（含 `install-etcd-node.sh`、`etcd.conf.yml`、`etcd.service`、`verify.sh`）；
 4. 确定三台机器可达 IP，例如 `192.168.10.11/12/13`，准备一致的节点列表字符串（三台必须相同）：
    ```bash
    ETCD_CLUSTER_NODES="etcd1=192.168.10.11,etcd2=192.168.10.12,etcd3=192.168.10.13"
    ```
-5. 离线环境：把 `etcd-v3.7.5-linux-amd64.tar.gz` 放到 `/usr/local/src/` 或本目录（也可用 `ETCD_TARBALL=/path/...`）；脚本优先使用本地包，不访问网络。
+5. 离线环境：按架构准备 `etcd-v3.7.5-linux-amd64.tar.gz`（x86_64）或 `etcd-v3.7.5-linux-arm64.tar.gz`（ARM64/麒麟 V10），放到 `/usr/local/src/` 或本目录（也可用 `ETCD_TARBALL=/path/...`）；脚本按 `uname -m` 自动选择架构，优先使用本地包，不访问网络。
 
 ## 4. 三台部署
 
@@ -74,7 +74,7 @@ sudo ETCD_CLUSTER_NODES="etcd1=192.168.10.11,etcd2=192.168.10.12,etcd3=192.168.1
 
 1. 校验 root、模板文件、`ETCD_CLUSTER_NODES`（恰好 3 个 `name=IPv4`，名称/IP 不重复）；
 2. 按本机 IP 匹配节点并确定 `NODE_NAME`/`NODE_IP`（多网卡无法唯一匹配时用 `ETCD_NODE_NAME=etcd1` 指定）；
-3. 识别操作系统并检查基础工具（已有工具时不访问软件源，适配离线）；
+3. 识别操作系统（CentOS/RHEL/Rocky/Alma/OL、银河麒麟 Kylin V10、Ubuntu 20.04/22.04）并检查基础工具（已有工具时不访问软件源，适配离线）；
 4. 定位本地 tarball（`ETCD_TARBALL` → 脚本同目录 → `/usr/local/src/`），否则下载；完成 SHA256 校验（3.7.5 amd64/arm64 内置官方值）；
 5. 解压安装 `etcd`/`etcdctl`/`etcdutl` 到 `/usr/local/bin`，创建无登录用户 `etcd` 及 `/var/lib/etcd`、`/etc/etcd`、`/var/log/etcd`；
 6. 按模板生成 `/etc/etcd/etcd.conf.yml`（`name`/`advertise`/`initial-cluster` 按本节点写入，三节点其余参数一致）；

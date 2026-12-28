@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# etcd 裸机二进制 3 节点 Raft 集群 —— 单节点安装脚本（CentOS 7/8/9 + Ubuntu 20.04/22.04）
+# etcd 裸机二进制 3 节点 Raft 集群 —— 单节点安装脚本（CentOS/RHEL 7/8/9、Kylin V10、Ubuntu 20.04/22.04）
 #
 # 版本：默认 etcd v3.7.5（官方 GitHub release 静态二进制）
 # 形态：3 台机器，每台部署 1 个节点（systemd 服务 etcd），三节点静态 initial-cluster
@@ -228,8 +228,17 @@ case "${OS_ID}" in
       *) error "仅支持 CentOS/RHEL 7/8/9，当前主版本：${RELEASE_MAJOR:-未知}" ;;
     esac
     ;;
+  kylin)
+    # 银河麒麟 V10（yum/RPM 体系）；VERSION_ID 可能是 V10 / 10 / 10SPx
+    KYLIN_MAJOR="${OS_VER#[Vv]}"
+    KYLIN_MAJOR="${KYLIN_MAJOR%%[!0-9]*}"
+    case "${KYLIN_MAJOR}" in
+      10) PKG_MGR="yum" ;;
+      *) error "仅支持 Kylin V10，当前版本：${OS_VER:-未知}" ;;
+    esac
+    ;;
   *)
-    error "不支持的操作系统：${OS_ID:-未知}（仅支持 ubuntu / centos|rhel|rocky|almalinux|ol）"
+    error "不支持的操作系统：${OS_ID:-未知}（仅支持 ubuntu / centos|rhel|rocky|almalinux|ol / kylin V10）"
     ;;
 esac
 

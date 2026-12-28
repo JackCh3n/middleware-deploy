@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Apache Kafka 4.4.0 裸机单机一键安装脚本（CentOS 7/8/9 + Ubuntu 20.04/22.04 双分支兼容）
+# Apache Kafka 4.4.0 裸机单机一键安装脚本（CentOS/RHEL 7/8/9、Kylin V10、Ubuntu 20.04/22.04 双分支兼容）
 #
 # 版本：默认 Kafka 4.4.0（KRaft 模式，无 ZooKeeper；单机 broker+controller，动态 quorum）
 # 运行依赖：Java 17+（推荐 21/25）；系统无 Java 或版本 < 17 时自动安装 Temurin JDK 21
@@ -159,8 +159,21 @@ case "${OS_ID}" in
         ;;
     esac
     ;;
+  kylin)
+    # 银河麒麟 V10（yum/RPM 体系）；VERSION_ID 可能是 V10 / 10 / 10SPx
+    KYLIN_MAJOR="${OS_VER#[Vv]}"
+    KYLIN_MAJOR="${KYLIN_MAJOR%%[!0-9]*}"
+    case "${KYLIN_MAJOR}" in
+      10)
+        PKG_MGR="yum"
+        ;;
+      *)
+        error "仅支持 Kylin V10，当前版本：${OS_VER:-未知}"
+        ;;
+    esac
+    ;;
   *)
-    error "不支持的操作系统：${OS_ID:-未知}（仅支持 ubuntu / centos|rhel|rocky|almalinux|ol）"
+    error "不支持的操作系统：${OS_ID:-未知}（仅支持 ubuntu / centos|rhel|rocky|almalinux|ol / kylin V10）"
     ;;
 esac
 
