@@ -86,6 +86,8 @@ sudo cat /etc/kafka/cluster.id
 ```
 
 > 也可以预先准备一个 cluster id（Kafka 工具 `kafka-storage.sh random-uuid` 生成，任意节点首次 format 前尚无 Kafka 时可由已有环境生成），在**三台**都通过 `KAFKA_CLUSTER_ID=<id>` 传入。
+>
+> **注意：不要在另外两台上重复只执行 4.1 的命令（不传 `KAFKA_CLUSTER_ID`）**。未传 `KAFKA_CLUSTER_ID` 时每个节点都会各自生成不同的 cluster id 并格式化自己的数据目录，导致三节点无法加入同一个 KRaft quorum；脚本现已对非首节点首次安装强制要求传入 `KAFKA_CLUSTER_ID`。
 
 ### 4.2 第 2、3 台（复用同一 cluster id）
 
@@ -315,7 +317,21 @@ ufw allow from 192.168.10.0/24 to any port 9093 proto tcp
 ## 12. 常见问题
 
 - **首台/第二台启动后没有 leader 或端口暂未监听**：静态 voters 3 节点需要 2/3 节点在线才能选出 controller leader；确认三台都完成安装并启动、`9092`/`9093` 互通、`KAFKA_CLUSTER_ID` 与 `controller.quorum.voters` 完全一致，然后执行 `verify.sh`。
-- **三节点 cluster id 不一致**：检查三台 `/etc/kafka/cluster.id` 与数据目录 `meta.properties` 的 `cluster.id`；本方案要求三台使用同一个 cluster id（由第 1 台生成后传给另外两台）。若已各自生成并 format，需清空数据目录重新用同一 id 初始化。
+- **三节点 cluster id 不一致**：检查三台 `/etc/kafka/cluster.id` 与数据目录 `meta.properties` 的 `cluster.id`；本方案要求三台使用同一个 cluster id（由第 1 台生成后传给另外两台）。若已各自生成并 format（例如三台都执行了第 1 台命令且未传 `KAFKA_CLUSTER_ID`），需清空数据目录重新用同一 id 初始化。
+  **恢复步骤（三节点均停止后执行；会清空 Kafka 数据，仅用于新建/测试集群）**：
+  ```bash
+  # 三台都执行：停止服务并清理本机数据与本地 cluster id
+  sudo systemctl stop kafka
+  sudo find /var/lib/kafka/data -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  sudo rm -f /etc/kafka/cluster.id /etc/kafka/cluster.env
+  # 在任意一台生成统一 cluster id（或在清理前从任意一台读取 /etc/kafka/cluster.id 复用）
+  export JAVA_HOME=$(sed -n 's/^JAVA_HOME=//p' /etc/kafka/kafka.env)
+  /opt/kafka/bin/kafka-storage.sh random-uuid
+  # 三台分别执行（把 <SHARED_ID> 替换为上面输出的同一个值）
+  sudo KAFKA_CLUSTER_NODES="kafka1=10.192.135.55,kafka2=10.192.135.56,kafka3=10.192.135.57" \
+       KAFKA_CLUSTER_ID="<SHARED_ID>" bash install-kafka-node.sh
+  ```
+  若想保留首台（`kafka1`）已有数据，可仅清空另外两台的 `/var/lib/kafka/data` 与 `/etc/kafka/cluster.id`，然后用首台 `/etc/kafka/cluster.id` 的值作为 `KAFKA_CLUSTER_ID` 重装另外两台，最后三台一起 `systemctl restart kafka` 并执行 `bash verify.sh`。
 - **`kafka-metadata-quorum.sh` 的 CurrentVoters 数量不对**：检查三台 `server.properties` 的 `controller.quorum.voters` 是否完全一致（`1@IP1:9093,2@IP2:9093,3@IP3:9093`），节点名/IP 是否与 `KAFKA_CLUSTER_NODES` 一致。
 - **`api-versions` 看不到某节点或 `isFenced: true`**：查看该节点 `systemctl status kafka`、`journalctl -u kafka -n 100` 与 `/var/log/kafka/server.log`，确认 cluster id、voters、端口与数据目录权限（`kafka:kafka 0750`）。
 - **Java 版本要求**：Kafka 4.4 要求 Java 17+（支持 17/21/25）；系统 Java 8/11 无法启动，脚本会自动安装 Temurin JDK 21 到 `/opt/java/temurin-21`，并通过 `/etc/kafka/kafka.env` 注入 `JAVA_HOME`。手工执行 CLI 前可 `export JAVA_HOME=$(sed -n 's/^JAVA_HOME=//p' /etc/kafka/kafka.env)`。

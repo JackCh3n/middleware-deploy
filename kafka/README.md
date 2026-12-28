@@ -78,7 +78,7 @@ cd kafka && ./manage.sh cluster deploy
 cd kafka/04-cluster-binary
 sudo KAFKA_CLUSTER_NODES="kafka1=192.168.10.11,kafka2=192.168.10.12,kafka3=192.168.10.13" \
      bash install-kafka-node.sh
-# 后两台追加 KAFKA_CLUSTER_ID="<第 1 台 /etc/kafka/cluster.id>"；全部完成后任意一台执行：
+# 第 2/3 台必须追加 KAFKA_CLUSTER_ID="<第 1 台 /etc/kafka/cluster.id>"（不能三台都只跑上面命令，否则各生成不同 cluster id 无法组网）；全部完成后任意一台执行：
 bash verify.sh
 
 # 统一运维入口

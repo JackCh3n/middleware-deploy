@@ -188,7 +188,7 @@ quorum_voter_count() {
 info "===== 1. KRaft metadata quorum 状态（3 voter + LeaderId） ====="
 QUORUM_RC=0
 QUORUM_OUT="$(run_timeout 25 "${KAFKA_BIN}/kafka-metadata-quorum.sh" --bootstrap-server "${BOOTSTRAP}" describe --status 2>/dev/null)" || QUORUM_RC=$?
-[ "${QUORUM_RC}" -eq 0 ] || fail "kafka-metadata-quorum.sh describe --status 执行失败（rc=${QUORUM_RC}）；请确认三节点已启动且 9092/9093 互通"
+[ "${QUORUM_RC}" -eq 0 ] || fail "kafka-metadata-quorum.sh describe --status 执行失败（rc=${QUORUM_RC}）；请确认三节点已启动且 9092/9093 互通；若三台都执行了首台命令而未传 KAFKA_CLUSTER_ID，各节点会生成不同的 cluster id，请对比三台 /etc/kafka/cluster.id 是否一致（不一致需按 04-cluster-binary/README.md 清空数据后用同一个 KAFKA_CLUSTER_ID 重装）"
 printf '%s\n' "${QUORUM_OUT}"
 CLUSTER_ID="$(quorum_cluster_id "${QUORUM_OUT}")"
 LEADER_ID="$(quorum_leader_id "${QUORUM_OUT}")"
