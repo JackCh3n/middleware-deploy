@@ -19,7 +19,8 @@ middleware-deploy/
 │   ├── orchestration-test-report.md  # Redis/Nginx/MySQL/Oracle 编排形态真机测试报告（108 + 日本）
 │   ├── oracle-aliyun-image-test.md   # 阿里云 lhrbest Oracle 19c 镜像 108 实测报告（含 cgroup v2 绕过）
 │   ├── etcd-minio-test-report.md     # etcd / MinIO 及中间件版本升级真机测试报告（100/101/102）
-│   └── kafka-es-kibana-test-report.md # Kafka / Elasticsearch / Kibana 真机测试报告（100/101）
+│   ├── kafka-es-kibana-test-report.md # Kafka / Elasticsearch / Kibana 真机测试报告（100/101）
+│   └── etcd-kafka-binary-cluster-test-report.md # etcd / Kafka 裸机二进制 3 节点集群真机测试报告（100/101/102）
 ├── common/
 │   └── install-docker.sh      # 公共前置：Docker Engine + Compose 插件一键安装
 ├── redis/                     # Redis：单机 / Docker / 主从+哨兵 / 3主3从 Cluster
@@ -28,9 +29,9 @@ middleware-deploy/
 ├── mysql/                     # MySQL 8.4 LTS：裸机 / Docker / 一主二从 GTID 复制
 ├── oracle/                    # Oracle：23ai Free 容器 / 19c 静默安装 / Data Guard 主备
 ├── memcached/                 # Memcached：裸机 / Docker / twemproxy 3 节点分片集群
-├── etcd/                      # etcd：裸机单机 / Docker 单机 / 3 节点 Raft 集群
+├── etcd/                      # etcd：裸机单机 / Docker 单机 / Docker 集群 / 裸机二进制集群
 ├── minio/                     # MinIO：裸机单机 / Docker 单机 / 4 节点分布式集群
-├── kafka/                     # Kafka 4.4.0 KRaft：裸机单机 / Docker 单机 / 3 节点集群
+├── kafka/                     # Kafka 4.4.0 KRaft：裸机单机 / Docker 单机 / Docker 集群 / 裸机二进制集群
 ├── elasticsearch/             # Elasticsearch 9.6.0：裸机单机 / Docker 单机 / 3 节点集群
 ├── kibana/                    # Kibana 9.6.0：Docker（依赖 ES 单机 Docker es-net）
 ├── scripts/                   # CI 静态校验与发布制品构建脚本
@@ -49,9 +50,9 @@ middleware-deploy/
 | MySQL | `mysql/01-standalone`（MySQL 8.4 LTS 官方源 8.4.13；EL7 走 8.0 兼容分支） | `mysql/02-docker`（`mysql:8.4.13`） | `mysql/03-master-slave`（一主二从 GTID，含半同步开启方法） | 主库故障可提升从库；读写分离扩展路线见 README |
 | Oracle | `oracle/02-standalone`（19c 静默安装） | `oracle/01-docker`（23ai Free 免许可） | `oracle/03-dataguard`（Data Guard 物理备库 + DG Broker） | 主备同步/LGWR SYNC，支持 switchover/failover |
 | Memcached | `memcached/01-standalone`（系统源安装） | `memcached/02-docker`（`memcached:1.6.47-alpine`） | `memcached/03-cluster`（twemproxy + 3 节点 ketama 分片） | 代理分片；无持久化，故障恢复靠重建缓存 |
-| etcd | `etcd/01-standalone`（二进制 v3.7.5，systemd） | `etcd/02-docker`（`quay.io/coreos/etcd:v3.7.5`） | `etcd/03-cluster`（3 节点 Raft 静态集群） | Raft 多数派自动选主，停 1 节点仍可读写 |
+| etcd | `etcd/01-standalone`（二进制 v3.7.5，systemd） | `etcd/02-docker`（`quay.io/coreos/etcd:v3.7.5`） | `etcd/03-cluster`（Docker 3 节点 Raft 静态集群）<br>`etcd/04-cluster-binary`（裸机二进制 3 节点 Raft 集群，每台 1 节点 systemd） | Raft 多数派自动选主，停 1 节点仍可读写 |
 | MinIO | `minio/01-standalone`（源码构建 `RELEASE.2025-10-15T17-29-55Z`） | `minio/02-docker`（固定 tag 源码构建镜像） | `minio/03-cluster`（4 节点 Erasure Coding 分布式） | EC:2，停 1 节点仍可读写；社区版已改为 source-only 分发 |
-| Kafka | `kafka/01-standalone`（4.4.0 KRaft + systemd，自动装 Temurin JDK 21） | `kafka/02-docker`（`apache/kafka:4.4.0`） | `kafka/03-cluster`（3 节点 KRaft combined 集群，宿主端口 9092/9094/9096） | Raft 控制器多数派（3 节点容忍 1 台故障），副本因子 3 / min.insync 2；无 ZooKeeper |
+| Kafka | `kafka/01-standalone`（4.4.0 KRaft + systemd，自动装 Temurin JDK 21） | `kafka/02-docker`（`apache/kafka:4.4.0`） | `kafka/03-cluster`（Docker 3 节点 KRaft combined 集群，宿主端口 9092/9094/9096）<br>`kafka/04-cluster-binary`（裸机二进制 3 节点 KRaft 集群，静态 voters，每台 1 节点 systemd） | Raft 控制器多数派（3 节点容忍 1 台故障），副本因子 3 / min.insync 2；无 ZooKeeper |
 | Elasticsearch | `elasticsearch/01-standalone`（9.6.0 tarball 自带 JDK + systemd） | `elasticsearch/02-docker`（`docker.elastic.co/elasticsearch/elasticsearch:9.6.0`，容器/主机名 `elasticsearch`，网络 `es-net`） | `elasticsearch/03-cluster`（3 节点 es1~es3，HTTP 9200/9202/9204） | 3 节点 master-eligible，3 主分片 1 副本可跨节点分布；默认关闭安全仅内网演练 |
 | Kibana | —（仅 Docker 形态） | `kibana/02-docker`（`docker.elastic.co/kibana/kibana:9.6.0`，5601，外部网络 `es-net`） | — | 依赖 ES 单机 Docker（`elasticsearch:9200`），提供 Web 可视化与 `/api/status` 健康校验 |
 
@@ -70,7 +71,10 @@ cd nginx/03-ha-keepalived && bash install-ha.sh master 192.168.10.100 eth0   # �
 cd etcd/03-cluster && bash deploy.sh             # 一键 3 节点 etcd 集群
 cd minio/03-cluster && bash deploy.sh            # 一键 4 节点 MinIO 分布式集群
 cd minio/02-docker && bash build-image.sh        # MinIO 社区版源码构建镜像（需联网，离线机用 docker load）
-cd kafka/03-cluster && bash deploy.sh            # 一键 Kafka 4.4 3 节点 KRaft 集群
+cd kafka/03-cluster && bash deploy.sh            # 一键 Kafka 4.4 Docker 3 节点 KRaft 集群
+# 裸机二进制 3 节点集群（三台机器分别执行；节点列表与 cluster id 三台一致）
+cd etcd/04-cluster-binary && sudo ETCD_CLUSTER_NODES="etcd1=192.168.10.11,etcd2=192.168.10.12,etcd3=192.168.10.13" bash install-etcd-node.sh
+cd kafka/04-cluster-binary && sudo KAFKA_CLUSTER_NODES="kafka1=192.168.10.11,kafka2=192.168.10.12,kafka3=192.168.10.13" bash install-kafka-node.sh
 cd elasticsearch/03-cluster && bash deploy.sh    # 一键 Elasticsearch 9.6 3 节点集群
 cd kibana && ./manage.sh docker deploy           # 先启动 elasticsearch/02-docker（提供 es-net），再启动 Kibana
 ```
@@ -96,13 +100,17 @@ cd kibana && ./manage.sh docker deploy           # 先启动 elasticsearch/02-do
 ./manage.sh oracle dg failover            # 主库宕机，备库接管（打印原主库善后步骤）
 ./manage.sh mqtt cluster upgrade 5.9.0    # EMQX 滚动升级（种子节点最后）
 ./manage.sh memcached cluster drain mc2   # 分片集群安全摘除节点（undrain 回归）
-./manage.sh etcd cluster deploy           # 一键 etcd 3 节点集群 + 读写校验
-./manage.sh etcd cluster verify           # etcd 集群 3 成员 / 1 leader / 跨节点读写校验
+./manage.sh etcd cluster deploy           # 一键 etcd Docker 3 节点集群 + 读写校验
+./manage.sh etcd cluster verify           # etcd Docker 集群 3 成员 / 1 leader / 跨节点读写校验
+./manage.sh etcd cluster-binary deploy    # etcd 裸机二进制集群：本机节点部署（三台分别执行）
+./manage.sh etcd cluster-binary verify    # etcd 裸机二进制集群 3 节点健康/成员/leader/读写
 ./manage.sh minio cluster deploy          # 一键 MinIO 4 节点分布式集群
 ./manage.sh minio cluster verify          # MinIO 4 节点 online / 跨节点对象读写校验
-./manage.sh kafka cluster deploy          # 一键 Kafka 3 节点 KRaft 集群 + 校验
-./manage.sh kafka cluster verify          # 3 容器 / 3 voter / 3 broker / ISR=3 / 跨节点读写
-./manage.sh kafka cluster node-stop kafka3 # Kafka 故障演练：停单节点（仍可读写）
+./manage.sh kafka cluster deploy          # 一键 Kafka Docker 3 节点 KRaft 集群 + 校验
+./manage.sh kafka cluster verify          # Docker 集群 3 容器 / 3 voter / 3 broker / ISR=3 / 跨节点读写
+./manage.sh kafka cluster node-stop kafka3 # Docker Kafka 故障演练：停单节点（仍可读写）
+./manage.sh kafka cluster-binary deploy   # Kafka 裸机二进制集群：本机节点部署（三台分别执行）
+./manage.sh kafka cluster-binary verify   # Kafka 裸机二进制集群 3 voter / 3 broker / ISR=3 / 跨节点读写
 ./manage.sh es docker deploy              # es 为 elasticsearch 别名：ES Docker 单机（es-net）
 ./manage.sh elasticsearch cluster deploy  # 一键 Elasticsearch 3 节点集群 + 校验
 ./manage.sh elasticsearch cluster verify  # 3 节点 / 3 主分片 1 副本 / 跨节点读写
@@ -135,7 +143,7 @@ cd kibana && ./manage.sh docker deploy           # 先启动 elasticsearch/02-do
 
 | 环境 | 状态 | 说明 |
 |---|---|---|
-| x86_64 + Debian/Ubuntu/CentOS | ✅ 已实测 | Memcached 全 Docker 形态在 Debian 12 上验证通过（见 `docs/memcached-test-report.md`）；etcd / MinIO 及版本升级在 CentOS 7.9（100/101/102）验证通过（见 `docs/etcd-minio-test-report.md`）；Kafka 4.4.0 / Elasticsearch 9.6.0 / Kibana 9.6.0 在 CentOS 7.9（100/101）离线验证通过（见 `docs/kafka-es-kibana-test-report.md`） |
+| x86_64 + Debian/Ubuntu/CentOS | ✅ 已实测 | Memcached 全 Docker 形态在 Debian 12 上验证通过（见 `docs/memcached-test-report.md`）；etcd / MinIO 及版本升级在 CentOS 7.9（100/101/102）验证通过（见 `docs/etcd-minio-test-report.md`）；Kafka 4.4.0 / Elasticsearch 9.6.0 / Kibana 9.6.0 在 CentOS 7.9（100/101）离线验证通过（见 `docs/kafka-es-kibana-test-report.md`）；etcd / Kafka 裸机二进制 3 节点集群在 CentOS 7.9（100/101/102）验证通过（见 `docs/etcd-kafka-binary-cluster-test-report.md`） |
 | **aarch64 信创（银河麒麟 V10 / 鲲鹏 920）** | ✅ 已实测 | Memcached 全 Docker 形态在麒麟 V10 aarch64（64KB 页 / cgroup v1 / 无外网）验证通过（见 `docs/memcached-arm-test-report.md`） |
 | 信创离线环境 | 📄 有专门指南 | Docker 静态安装、arm64 镜像离线导入、跨架构构建 twemproxy：见 `docs/arm-offline-deploy.md` |
 

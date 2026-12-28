@@ -29,8 +29,9 @@
 | Memcached | 22222 | twemproxy stats 监控 | 仅运维网段 |
 | **etcd** | 2379 | 客户端 API（etcdctl / HTTP） | 应用/运维网段 |
 | etcd | 2380 | 节点间对等通信（Raft） | **仅 etcd 节点网段互信** |
-| etcd 集群（单机演示映射） | 2379 / 2381 / 2383 | etcd1 / etcd2 / etcd3 客户端端口 | 应用/运维网段 |
-| etcd 集群（单机演示映射） | 2380 / 2382 / 2384 | etcd1 / etcd2 / etcd3 对等端口 | 仅节点互信 |
+| etcd 集群（Docker 单机演示映射） | 2379 / 2381 / 2383 | etcd1 / etcd2 / etcd3 客户端端口 | 应用/运维网段 |
+| etcd 集群（Docker 单机演示映射） | 2380 / 2382 / 2384 | etcd1 / etcd2 / etcd3 对等端口 | 仅节点互信 |
+| etcd 裸机二进制集群（每台节点） | 2379 / 2380 | 每台节点客户端 / 对等端口（三台一致） | 2379 应用/运维网段；2380 仅三节点互信 |
 | **MinIO** | 9000 | S3 API | 应用网段 |
 | MinIO | 9001 | Web Console 管理控制台 | 仅运维网段 |
 | MinIO 集群（单机演示映射） | 9000 / 9002 / 9004 / 9006 | minio1 ~ minio4 S3 API | 应用网段 |
@@ -38,7 +39,8 @@
 | **Kafka** | 9092 | 客户端 PLAINTEXT（裸机单机 / Docker 单机 / 集群 kafka1） | 应用网段 |
 | Kafka | 9093 | KRaft controller 监听（裸机单机；Docker 单机/集群演示仅容器内，不映射宿主机） | 仅 Kafka 节点互信 / 本机 |
 | Kafka | 29092 | 集群 broker 间 INTERNAL 监听（容器内，不映射宿主机） | 仅容器网络 / 节点内网 |
-| Kafka 集群（单机演示映射） | 9092 / 9094 / 9096 | kafka1 / kafka2 / kafka3 客户端入口（均映射容器 EXTERNAL 9092） | 应用网段 |
+| Kafka 集群（Docker 单机演示映射） | 9092 / 9094 / 9096 | kafka1 / kafka2 / kafka3 客户端入口（均映射容器 EXTERNAL 9092） | 应用网段 |
+| Kafka 裸机二进制集群（每台节点） | 9092 / 9093 | 每台节点 PLAINTEXT 客户端+broker 间通信 9092、KRaft controller 9093 | 9092 应用网段；9093 仅三节点互信（禁止公网） |
 | **Elasticsearch** | 9200 | HTTP API（裸机单机 / Docker 单机 / 集群 es1） | 应用网段 + 运维网段 |
 | Elasticsearch | 9300 | transport 节点间通信（裸机单机；Docker 单机/集群演示仅容器内，不映射宿主机） | 仅 ES 节点互信 / 本机 |
 | Elasticsearch 集群（单机演示映射） | 9200 / 9202 / 9204 | es1 / es2 / es3 HTTP API（均映射容器 9200） | 应用网段 + 运维网段 |
@@ -67,7 +69,8 @@ firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192
 firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.10.0/24" port port="9000" protocol="tcp" accept'
 firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.10.0/24" port port="9001" protocol="tcp" accept'
 
-# Kafka：客户端入口 9092（集群演示加 9094/9096）仅应用网段；9093 controller 仅 Kafka 节点互信；29092 不映射宿主机
+# Kafka：客户端入口 9092（Docker 集群演示加 9094/9096；裸机二进制集群每台节点 9092）仅应用网段；
+# 9093 controller 仅 Kafka 节点互信；Docker 集群 29092 不映射宿主机
 firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.10.0/24" port port="9092" protocol="tcp" accept'
 firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.10.0/24" port port="9094" protocol="tcp" accept'
 firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.10.0/24" port port="9096" protocol="tcp" accept'
@@ -107,4 +110,4 @@ ufw allow 80,443/tcp
 3. **EMQX Dashboard(18083)、MySQL、Oracle EM(5500)、twemproxy stats(22222)**：管理面端口，仅运维网段可见，用完即收。
 4. **Keepalived**：云环境部分厂商不允许 VRRP 组播/未报备的浮动 IP，需改单播（unicast_src_ip/unicast_peer，见 nginx/03-ha-keepalived/README.md）或使用厂商 SLB。
 5. **etcd / MinIO**：etcd 默认无认证明文 HTTP，生产必须启用 TLS + RBAC 并限制 2379/2380 来源；MinIO Console(9001) 仅运维网段可见，必须修改默认 root 密码（至少 8 位），S3 API 建议经 TLS 反向代理对外。
-6. **Kafka / Elasticsearch / Kibana**：Kafka 默认 `PLAINTEXT` 无认证、无 ACL（9092/9094/9096 任何可达客户端均可读写，9093 为 KRaft controller），生产必须启用 SASL + TLS/ACL 并限制端口来源；Elasticsearch 与 Kibana 方案默认关闭安全认证（`xpack.security.enabled: false`）仅用于内网/演练，9200/9202/9204/5601 严禁暴露公网，生产必须开启 ES security + TLS + 强口令/用户与角色并限制运维来源（Kibana 5601 仅运维网段）。
+6. **Kafka / Elasticsearch / Kibana**：Kafka 默认 `PLAINTEXT` 无认证、无 ACL（Docker 集群 `9092/9094/9096`、裸机二进制集群每台节点 `9092` 任何可达客户端均可读写，`9093` 为 KRaft controller），生产必须启用 SASL + TLS/ACL 并限制端口来源；Elasticsearch 与 Kibana 方案默认关闭安全认证（`xpack.security.enabled: false`）仅用于内网/演练，9200/9202/9204/5601 严禁暴露公网，生产必须开启 ES security + TLS + 强口令/用户与角色并限制运维来源（Kibana 5601 仅运维网段）。
