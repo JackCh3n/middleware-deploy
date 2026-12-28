@@ -6,7 +6,9 @@
 #   ./manage.sh redis   cluster deploy        # 等价于 cd redis && ./manage.sh cluster deploy
 #   ./manage.sh mysql     ms switchover -y    # 一键主从无损切换
 #   ./manage.sh oracle    dg failover         # DG 故障接管
-#   ./manage.sh kafka     cluster deploy      # 一键 Kafka 3 节点 KRaft 集群
+#   ./manage.sh kafka     cluster deploy      # 一键 Kafka 3 节点 KRaft 集群（Docker）
+#   ./manage.sh kafka     cluster-binary verify # Kafka 裸机二进制 3 节点集群验证
+#   ./manage.sh etcd      cluster-binary verify # etcd 裸机二进制 3 节点集群验证
 #   ./manage.sh es        docker deploy       # es 为 elasticsearch 别名，启动 ES Docker 单机
 #   ./manage.sh kibana    docker deploy       # 启动 Kibana（依赖 ES 单机 Docker 的 es-net）
 #   ./manage.sh help                          # 打印全局用法矩阵
@@ -46,15 +48,17 @@ usage() {
  memcached single|docker|cluster                     cluster deploy            一键分片集群
                                                      cluster drain/undrain     节点摘除/回归
                                                      cluster upgrade <tag>     滚动升级
- etcd     single|docker|cluster                      cluster deploy            一键 3 节点 Raft 集群
-                                                     cluster verify            成员/leader/跨节点读写
+ etcd     single|docker|cluster|cluster-binary      cluster deploy            一键 Docker 3 节点 Raft 集群
+                                                     cluster-binary deploy     裸机二进制 3 节点(每台执行一次)
+                                                     cluster-binary verify     二进制集群健康/成员/跨节点读写
                                                      upgrade <版本>            滚动升级
  minio    single|docker|cluster                      cluster deploy            一键 4 节点分布式集群
                                                      cluster verify            4 节点 online/对象读写
                                                      upgrade <版本/tag>        升级镜像 tag
- kafka    single|docker|cluster                      cluster deploy            一键 3 节点 KRaft 集群
-                                                     cluster verify            3 broker/ISR/跨节点读写
-                                                     upgrade <版本>            滚动升级(需本地镜像)
+ kafka    single|docker|cluster|cluster-binary      cluster deploy            一键 Docker 3 节点 KRaft 集群
+                                                     cluster-binary deploy     裸机二进制 3 节点(每台执行一次)
+                                                     cluster-binary verify     二进制集群 3 broker/ISR/跨节点读写
+                                                     upgrade <版本>            滚动升级(需本地镜像/裸机步骤)
  elasticsearch                                     deploy/status/verify      单机与 3 节点集群
  (别名 es) single|docker|cluster                    cluster node-stop/start   故障演练启停单节点
                                                      upgrade <版本>            逐节点滚动升级(需本地镜像)

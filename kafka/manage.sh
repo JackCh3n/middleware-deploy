@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Apache Kafka 4.4.0 一键运维脚本 manage.sh —— 三种部署形态统一运维入口
+# Apache Kafka 4.4.0 一键运维脚本 manage.sh —— 四种部署形态统一运维入口
 #
 # 形态：
-#   single   裸机单机（01-standalone，systemd 服务 kafka，/opt/kafka + /etc/kafka）
-#   docker   Docker 单机（02-docker，容器名 kafka，宿主机 9092）
-#   cluster  3 节点 KRaft 集群（03-cluster，kafka1/kafka2/kafka3，宿主机 9092/9094/9096）
+#   single          裸机单机（01-standalone，systemd 服务 kafka，/opt/kafka + /etc/kafka）
+#   docker          Docker 单机（02-docker，容器名 kafka，宿主机 9092）
+#   cluster         3 节点 KRaft 集群（03-cluster，Docker Compose，kafka1/kafka2/kafka3）
+#   cluster-binary  3 节点 KRaft 集群（04-cluster-binary，裸机二进制 + systemd，每台 1 节点）
 #
 # 用法：./manage.sh <形态> <动作> [参数] [-y]
 #   全局参数 -y：跳过交互确认（破坏性动作 upgrade 默认要求输入 yes）
 #
-# 版本：Apache Kafka 4.4.0（KRaft 模式，无 ZooKeeper；单机/集群 Docker 镜像 apache/kafka:4.4.0）
+# 版本：Apache Kafka 4.4.0（KRaft 模式，无 ZooKeeper；Docker 镜像 apache/kafka:4.4.0）
 # 注意：Kafka 4.4 的 kafka-broker-api-versions.sh 已废弃，统一使用 kafka-cluster.sh /
 #       kafka-metadata-quorum.sh 等新工具。
 # =============================================================================
@@ -21,8 +22,13 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SINGLE_DIR="${ROOT_DIR}/01-standalone"
 DOCKER_DIR="${ROOT_DIR}/02-docker"
 CLUSTER_DIR="${ROOT_DIR}/03-cluster"
+CLUSTER_BINARY_DIR="${ROOT_DIR}/04-cluster-binary"
 DOCKER_COMPOSE_FILE="${DOCKER_DIR}/docker-compose.yml"
 CLUSTER_COMPOSE_FILE="${CLUSTER_DIR}/docker-compose.yml"
+BINARY_CLUSTER_ENV="${BINARY_CLUSTER_ENV:-/etc/kafka/cluster.env}"  # 裸机二进制集群节点元数据
+BINARY_CLIENT_PORT="${KAFKA_CLIENT_PORT:-9092}"
+BINARY_CONTROLLER_PORT="${KAFKA_CONTROLLER_PORT:-9093}"
+BINARY_SERVICE_WAIT_TIMEOUT="${BINARY_SERVICE_WAIT_TIMEOUT:-90}"
 
 CLUSTER_NODES=(kafka1 kafka2 kafka3)
 NODE_WAIT_TIMEOUT="${NODE_WAIT_TIMEOUT:-180}"       # 单节点等待 healthy 超时（秒）
@@ -48,44 +54,56 @@ usage() {
 用法：./manage.sh <形态> <动作> [参数] [-y]
 
 形态：
-  single   裸机单机（01-standalone，systemd 服务 kafka，/opt/kafka + /etc/kafka）
-  docker   Docker 单机（02-docker，容器名 kafka，宿主机 9092）
-  cluster  3 节点 KRaft 集群（03-cluster，kafka1/kafka2/kafka3）
+  single          裸机单机（01-standalone，systemd 服务 kafka，/opt/kafka + /etc/kafka）
+  docker          Docker 单机（02-docker，容器名 kafka，宿主机 9092）
+  cluster         3 节点 KRaft 集群（03-cluster，Docker Compose，kafka1/kafka2/kafka3）
+  cluster-binary  3 节点 KRaft 集群（04-cluster-binary，裸机二进制 + systemd，每台 1 节点）
 
 动作矩阵：
-  三形态通用：
+  四形态通用：
     deploy                  部署（single=执行 install-kafka.sh，需 root；
                             docker=compose up -d 并等待 healthy；
-                            cluster=执行 deploy.sh 一键组网 + 校验）
+                            cluster=执行 deploy.sh 一键组网 + 校验；
+                            cluster-binary=执行 04-cluster-binary/install-kafka-node.sh 部署本机节点，
+                            需提前设置 KAFKA_CLUSTER_NODES，三台都部署后执行 verify）
     status                  查看状态（single=systemctl+版本+metadata quorum+topics；
                             docker=compose ps+容器健康+版本+metadata quorum；
-                            cluster=三节点状态+metadata quorum+3 broker 注册）
-    start | stop | restart  服务启停（single=systemctl；docker/cluster=docker compose）
+                            cluster=三节点状态+metadata quorum+3 broker 注册；
+                            cluster-binary=本机 systemd+版本+metadata quorum+broker 注册+topics）
+    start | stop | restart  服务启停（single/cluster-binary=systemctl；
+                            docker/cluster=docker compose；cluster-binary 仅操作本机节点）
     verify                  验证（single=systemd + metadata quorum + topic 读写；
                             docker=容器 healthy + metadata quorum + topic 读写；
-                            cluster=执行 03-cluster/verify.sh）
-  仅 cluster：
+                            cluster=执行 03-cluster/verify.sh；
+                            cluster-binary=执行 04-cluster-binary/verify.sh）
+  仅 cluster（Docker 三容器）：
     node-stop <节点>        单节点停机（故障演练，节点取值 kafka1|kafka2|kafka3）
     node-start <节点>       单节点恢复并等待 healthy + 集群恢复 3 broker/leader
   升级：
-    upgrade <版本> [-y]     single=打印手动升级步骤（不自动执行）；
+    upgrade <版本> [-y]     single/cluster-binary=打印手动升级步骤（不自动执行）；
                             docker=替换镜像 tag + 重建容器 + 等待 healthy；
                             cluster=逐节点滚动重建 kafka1 -> kafka2 -> kafka3
 
 参数：
-  <版本>     形如 4.4.0 或 v4.4.0（规范化为无 v，对应镜像 apache/kafka:4.4.0；需本地已有镜像）
+  <版本>     形如 4.4.0 或 v4.4.0（规范化为无 v，Docker 形态对应镜像 apache/kafka:4.4.0；需本地已有镜像）
   -y         全局参数，位置不限；跳过交互确认
 
 示例：
   ./manage.sh single deploy                 # 裸机一键安装（需 root）
   ./manage.sh docker deploy                 # Docker 单机启动
   ./manage.sh docker verify                 # 容器 healthy + metadata quorum + topic 读写
-  ./manage.sh cluster deploy                # 一键拉起 3 节点集群 + 校验
+  ./manage.sh cluster deploy                # 一键拉起 Docker 3 节点集群 + 校验
   ./manage.sh cluster verify                # 3 broker / 3 voter / ISR=3 / 跨节点读写
-  ./manage.sh cluster node-stop kafka3      # 停单节点（故障演练）
+  ./manage.sh cluster node-stop kafka3      # Docker 集群故障演练：停单节点
   ./manage.sh cluster node-start kafka3
-  ./manage.sh cluster upgrade 4.5.0 -y      # 滚动升级三节点（需先 docker load 新镜像）
+  ./manage.sh cluster upgrade 4.5.0 -y      # Docker 三节点滚动升级（需先 docker load 新镜像）
   ./manage.sh docker upgrade v4.5.0         # Docker 单机换镜像升级（需确认或 -y）
+  # 裸机二进制 3 节点集群（在三台机器上分别执行 deploy）：
+  sudo KAFKA_CLUSTER_NODES="kafka1=192.168.10.11,kafka2=192.168.10.12,kafka3=192.168.10.13" \
+       ./manage.sh cluster-binary deploy
+  ./manage.sh cluster-binary verify         # 3 voter / 3 broker / 3 分区 3 副本 ISR=3 / 跨节点读写
+  ./manage.sh cluster-binary status         # 本机 systemd + 集群 metadata quorum/broker 状态
+  ./manage.sh cluster-binary restart        # 重启本机 kafka 节点
   ./manage.sh help                          # 查看本用法
 EOF
 }
@@ -311,6 +329,99 @@ wait_single_ready() {  # $1=超时秒
   done
 }
 
+# ------------------------------ 裸机二进制集群辅助函数 -----------------------
+load_saved_binary_cluster_env() {  # 未显式传 KAFKA_CLUSTER_NODES 时读取 /etc/kafka/cluster.env
+  [ -z "${KAFKA_CLUSTER_NODES:-}" ] || return 0
+  [ -f "${BINARY_CLUSTER_ENV}" ] || return 0
+  local key val
+  while IFS='=' read -r key val || [ -n "${key:-}" ]; do
+    case "${key}" in
+      ''|'#'*|' '*|$'\t'*) continue ;;
+    esac
+    val="${val%$'\r'}"
+    val="${val#\'}"; val="${val%\'}"
+    val="${val#\"}"; val="${val%\"}"
+    case "${key}" in
+      KAFKA_CLUSTER_NODES) KAFKA_CLUSTER_NODES="${val}" ;;
+      KAFKA_NODE_NAME)     [ -z "${KAFKA_NODE_NAME:-}" ] && KAFKA_NODE_NAME="${val}" ;;
+    esac
+  done < "${BINARY_CLUSTER_ENV}"
+  return 0
+}
+
+init_binary_cluster_vars() {  # 解析 KAFKA_CLUSTER_NODES -> BIN_NAMES/BIN_IPS/BIN_IDS/BIN_BOOTSTRAP
+  local raw item name ip id idx i
+  load_saved_binary_cluster_env
+  [ -n "${KAFKA_CLUSTER_NODES:-}" ] || die "未获取到集群节点：请设置 KAFKA_CLUSTER_NODES 或确认 ${BINARY_CLUSTER_ENV} 存在（先执行 cluster-binary deploy）"
+  raw="${KAFKA_CLUSTER_NODES// /}"
+  BIN_NAMES=()
+  BIN_IPS=()
+  BIN_IDS=()
+  IFS=',' read -r -a items <<< "${raw}"
+  [ "${#items[@]}" -eq 3 ] || die "KAFKA_CLUSTER_NODES 需包含恰好 3 个节点（name=IPv4），当前：${KAFKA_CLUSTER_NODES}"
+  for item in "${items[@]}"; do
+    case "${item}" in
+      *=*) ;;
+      *) die "节点格式错误：${item}（应为 name=IPv4）" ;;
+    esac
+    name="${item%%=*}"
+    ip="${item#*=}"
+    id="$(printf '%s' "${name}" | sed -n 's/^[^0-9]*\([0-9][0-9]*\)$/\1/p')"
+    [ -n "${id}" ] || die "节点名需以数字结尾（如 kafka1）：${name}"
+    printf '%s' "${ip}" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "节点 ${name} 的 IP 非法：${ip}"
+    for ((i = 0; i < ${#BIN_NAMES[@]}; i++)); do
+      [ "${BIN_NAMES[$i]}" != "${name}" ] || die "节点名重复：${name}"
+      [ "${BIN_IPS[$i]}" != "${ip}" ] || die "节点 IP 重复：${ip}"
+      [ "${BIN_IDS[$i]}" != "${id}" ] || die "node.id 重复：${id}"
+    done
+    BIN_NAMES+=("${name}")
+    BIN_IPS+=("${ip}")
+    BIN_IDS+=("${id}")
+  done
+  BIN_BOOTSTRAP=""
+  for ((idx = 0; idx < ${#BIN_IPS[@]}; idx++)); do
+    [ -n "${BIN_BOOTSTRAP}" ] && BIN_BOOTSTRAP+=","
+    BIN_BOOTSTRAP+="${BIN_IPS[$idx]}:${BINARY_CLIENT_PORT}"
+  done
+}
+
+binary_port_open() {
+  (exec 3<>"/dev/tcp/127.0.0.1/${BINARY_CLIENT_PORT}") 2>/dev/null
+}
+
+wait_binary_local_ready() {  # 等待本机 systemd 进程稳定并可对外监听（无多数派时可能暂未监听 9092）
+  local timeout="${1:-${BINARY_SERVICE_WAIT_TIMEOUT}}" waited=0 stable=0 main_pid=""
+  while :; do
+    if systemctl is-active --quiet kafka 2>/dev/null; then
+      main_pid="$(systemctl show -p MainPID kafka 2>/dev/null | cut -d= -f2 || true)"
+      if [ -n "${main_pid}" ] && [ "${main_pid}" != "0" ] && kill -0 "${main_pid}" 2>/dev/null; then
+        stable=$((stable + 1))
+      else
+        stable=0
+      fi
+    else
+      stable=0
+    fi
+    # 进程已稳定运行 5 秒以上：若 9092 已监听则立即返回；未监听时最多再等 15 秒（集群选出多数派后端口会打开）
+    if [ "${stable}" -ge 5 ] && binary_port_open; then
+      return 0
+    fi
+    if [ "${stable}" -ge 20 ]; then
+      return 0
+    fi
+    if [ "${waited}" -ge "${timeout}" ]; then
+      echo "[WARN] 等待本机 Kafka 服务稳定运行超时（${timeout} 秒）" >&2
+      return 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+}
+
+binary_quorum_status() {  # 输出本机 Kafka CLI 查询的 metadata quorum describe --status
+  run_timeout 20 "${KAFKA_BIN}/kafka-metadata-quorum.sh" --bootstrap-server "${1}" describe --status 2>/dev/null
+}
+
 cleanup_verify_topic() {  # verify 失败时尽力清理测试 topic
   if [ -n "${VERIFY_TOPIC}" ]; then
     case "${VERIFY_FORM}" in
@@ -361,12 +472,22 @@ do_deploy() {
       bash "${CLUSTER_DIR}/deploy.sh"
       log_ok "3 节点集群部署完成"
       ;;
+    cluster-binary)
+      require_root
+      [ -f "${CLUSTER_BINARY_DIR}/install-kafka-node.sh" ] || die "未找到 ${CLUSTER_BINARY_DIR}/install-kafka-node.sh"
+      if [ -z "${KAFKA_CLUSTER_NODES:-}" ] && [ ! -f "${BINARY_CLUSTER_ENV}" ]; then
+        die "cluster-binary 部署本机节点需要设置 KAFKA_CLUSTER_NODES=\"kafka1=IP1,kafka2=IP2,kafka3=IP3\""
+      fi
+      log_info "裸机二进制集群部署（仅本机节点）：执行 ${CLUSTER_BINARY_DIR}/install-kafka-node.sh"
+      bash "${CLUSTER_BINARY_DIR}/install-kafka-node.sh"
+      log_ok "本机 Kafka 节点部署完成；请在三台节点都执行 deploy 后运行：./manage.sh cluster-binary verify"
+      ;;
   esac
 }
 
 # ------------------------------ 动作：status ----------------------------------
 do_status() {
-  local form="$1" fail=0 n out ver_out
+  local form="$1" fail=0 n out ver_out api_out
   case "${form}" in
     single)
       [ -x "${KAFKA_BIN}/kafka-topics.sh" ] || die "未找到 ${KAFKA_BIN}/kafka-topics.sh（裸机未安装 Kafka）"
@@ -435,6 +556,37 @@ do_status() {
       if [ "${fail}" -eq 1 ]; then die "集群存在异常（排查：docker compose ps -a 或 docker logs --tail 100 <节点>）"; fi
       log_ok "集群三节点运行正常"
       ;;
+    cluster-binary)
+      [ -x "${KAFKA_BIN}/kafka-topics.sh" ] || die "未找到 ${KAFKA_BIN}/kafka-topics.sh（裸机未安装 Kafka）"
+      init_binary_cluster_vars
+      init_single_env
+      if ! systemctl is-active --quiet kafka 2>/dev/null; then
+        echo "kafka 服务未运行（systemctl is-active kafka 非 active）"
+        fail=1
+      fi
+      systemctl show -p ActiveState -p SubState -p MainPID -p ExecMainStartTimestamp kafka 2>/dev/null || true
+      echo "----- 版本 / metadata quorum / broker 注册 / topics -----"
+      ver_out="$(run_timeout 20 "${KAFKA_BIN}/kafka-topics.sh" --version 2>/dev/null | tail -n 1 || true)"
+      echo "Kafka 版本：${ver_out:-未知}"
+      [ -n "${ver_out}" ] || fail=1
+      echo "节点：${BIN_NAMES[*]}（${BIN_IPS[*]}）；Bootstrap：${BIN_BOOTSTRAP}"
+      if out="$(binary_quorum_status "${BIN_BOOTSTRAP}")"; then
+        printf '%s\n' "${out}"
+        [ -n "$(quorum_cluster_id "${out}")" ] || fail=1
+        [ -n "$(quorum_leader_id "${out}")" ] || fail=1
+        [ "$(quorum_voter_count "${out}")" -eq 3 ] || fail=1
+      else
+        echo "metadata quorum 状态查询失败"
+        fail=1
+      fi
+      api_out="$(run_timeout 20 "${KAFKA_BIN}/kafka-cluster.sh" api-versions --bootstrap-server "${BIN_BOOTSTRAP}" 2>/dev/null || true)"
+      if [ -n "${api_out}" ]; then
+        printf '%s\n' "${api_out}" | grep -E "(${BIN_IPS[0]//./\\.}|${BIN_IPS[1]//./\\.}|${BIN_IPS[2]//./\\.}|isFenced)" | head -n 20 || true
+      fi
+      run_timeout 20 "${KAFKA_BIN}/kafka-topics.sh" --bootstrap-server "${BIN_BOOTSTRAP}" --list 2>&1 || fail=1
+      if [ "${fail}" -eq 1 ]; then die "裸机二进制集群或本机 Kafka 状态异常"; fi
+      log_ok "裸机二进制集群三节点运行正常（本机 systemd kafka 正常）"
+      ;;
   esac
 }
 
@@ -479,6 +631,22 @@ do_service() {  # $1=形态 $2=start|stop|restart
           || die "集群未恢复就绪，请人工检查：docker exec kafka1 ${KAFKA_BIN}/kafka-metadata-quorum.sh --bootstrap-server ${CLUSTER_BOOTSTRAP} describe --status"
       fi
       log_ok "docker compose ${action} 完成"
+      ;;
+    cluster-binary)
+      require_root
+      [ -x "${KAFKA_BIN}/kafka-server-start.sh" ] || die "裸机未安装 Kafka（未找到 ${KAFKA_BIN}/kafka-server-start.sh）"
+      command -v systemctl >/dev/null 2>&1 || die "未找到 systemctl（当前不是 systemd 环境）"
+      log_info "裸机二进制集群本机服务操作：systemctl ${action} kafka"
+      systemctl "${action}" kafka
+      if [ "${action}" != "stop" ]; then
+        log_sub "等待本机 Kafka 服务稳定运行（最多 ${BINARY_SERVICE_WAIT_TIMEOUT} 秒）..."
+        wait_binary_local_ready "${BINARY_SERVICE_WAIT_TIMEOUT}" \
+          || die "本机 Kafka 启动后未就绪，请查看：systemctl status kafka --no-pager && journalctl -u kafka -n 100 --no-pager"
+        if ! binary_port_open; then
+          log_warn "本机 Kafka 进程已稳定运行，但 ${BINARY_CLIENT_PORT} 尚未监听（需集群至少 2/3 节点在线选出 controller leader 后对外可用）"
+        fi
+      fi
+      log_ok "systemctl ${action} kafka 完成（本机状态：$(systemctl is-active kafka 2>/dev/null || true)）"
       ;;
   esac
 }
@@ -592,6 +760,12 @@ do_verify() {
       bash "${CLUSTER_DIR}/verify.sh"
       log_ok "集群验证通过（3 容器 healthy / 3 voter / leader / 3 broker / 3 分区 3 副本 ISR=3 / 跨节点读写一致）"
       ;;
+    cluster-binary)
+      [ -f "${CLUSTER_BINARY_DIR}/verify.sh" ] || die "未找到 ${CLUSTER_BINARY_DIR}/verify.sh"
+      log_info "裸机二进制集群验证：执行 ${CLUSTER_BINARY_DIR}/verify.sh"
+      bash "${CLUSTER_BINARY_DIR}/verify.sh"
+      log_ok "裸机二进制集群验证通过（3 voter / leader / 3 broker / 3 分区 3 副本 ISR=3 / 跨节点读写一致）"
+      ;;
   esac
 }
 
@@ -605,6 +779,7 @@ do_upgrade() {
     single)  upgrade_single "${ver}" ;;
     docker)  upgrade_docker "${ver}" ;;
     cluster) upgrade_cluster "${ver}" ;;
+    cluster-binary) upgrade_cluster_binary "${ver}" ;;
   esac
 }
 
@@ -714,6 +889,45 @@ upgrade_cluster() {  # $1=目标 tag（无 v），逐节点滚动重建
   log_warn "如跨版本升级，全部节点升级完成后请按需升级 KRaft 元数据版本：docker exec kafka1 ${KAFKA_BIN}/kafka-features.sh --bootstrap-server ${CLUSTER_BOOTSTRAP} upgrade --release-version <主.次版本>"
 }
 
+upgrade_cluster_binary() {  # $1=目标版本号（无 v），裸机二进制 3 节点滚动升级步骤
+  local ver="$1" cur="未知" bootstrap="" nodes_hint="<原 KAFKA_CLUSTER_NODES>"
+  if [ -x "${KAFKA_BIN}/kafka-topics.sh" ]; then
+    init_single_env
+    cur="$(run_timeout 20 "${KAFKA_BIN}/kafka-topics.sh" --version 2>/dev/null | tail -n 1 || true)"
+    [ -n "${cur}" ] || cur="未知"
+  fi
+  load_saved_binary_cluster_env
+  if [ -n "${KAFKA_CLUSTER_NODES:-}" ]; then
+    init_binary_cluster_vars
+    bootstrap="${BIN_BOOTSTRAP}"
+    nodes_hint="${KAFKA_CLUSTER_NODES}"
+  fi
+  log_info "裸机二进制集群升级路径输出：${cur} -> ${ver}（逐节点滚动，每次保持 2/3 节点可用；脚本不自动执行）"
+  cat <<EOF
+[INFO] 滚动升级步骤（kafka1 -> kafka2 -> kafka3，每台一次只升级 1 个节点）：
+  1. 备份当前配置/数据（在每台节点执行；数据目录较大时可在业务低峰期停服后备份）：
+       cp -a /etc/kafka /etc/kafka.bak-\$(date +%F-%H%M%S)
+       cp -a /opt/kafka /opt/kafka.bak-\$(date +%F-%H%M%S)
+       cp -a /var/lib/kafka/data /var/lib/kafka/data.bak-\$(date +%F-%H%M%S)  # 可选，数据量小时执行
+  2. 准备 kafka_2.13-${ver}.tgz 并放到目标节点 /usr/local/src 或脚本同目录（SHA256 可传 KAFKA_SHA256）；
+  3. 登录当前要升级的节点，使用原集群节点列表与同一个 KAFKA_CLUSTER_ID 执行（保留已有数据）：
+       sudo KAFKA_VER=${ver} KAFKA_CLUSTER_NODES="${nodes_hint}" \\
+            KAFKA_CLUSTER_ID="<与集群一致的 cluster id，读取 /etc/kafka/cluster.id>" \\
+            bash ${CLUSTER_BINARY_DIR}/install-kafka-node.sh
+       # 安装脚本会停服、替换 /opt/kafka、按模板重写 /etc/kafka/server.properties 并启动；
+       # 已有 /var/lib/kafka/data/meta.properties 时跳过 format 并沿用原 cluster id
+  4. 等待该节点回归且集群恢复 3 broker/3 voter/leader 后再升级下一台：
+       ./manage.sh cluster-binary verify
+  5. 三台全部升级完成后再次执行 verify；跨版本升级时再按需升级 KRaft 元数据版本：
+       JAVA_HOME=\$(sed -n 's/^JAVA_HOME=//p' /etc/kafka/kafka.env) ${KAFKA_BIN}/kafka-features.sh \\
+         --bootstrap-server ${bootstrap:-<IP1:9092,IP2:9092,IP3:9092>} describe
+       JAVA_HOME=\$(sed -n 's/^JAVA_HOME=//p' /etc/kafka/kafka.env) ${KAFKA_BIN}/kafka-features.sh \\
+         --bootstrap-server ${bootstrap:-<IP1:9092,IP2:9092,IP3:9092>} upgrade --release-version ${ver%.*}
+  6. 回滚：停服后恢复旧 /opt/kafka 与 /etc/kafka 备份，再 systemctl start kafka 并执行 verify。
+EOF
+  log_ok "升级步骤已输出（未自动执行）"
+}
+
 # ------------------------------ 参数解析与分发 --------------------------------
 ASSUME_YES=0
 ARGS=()
@@ -732,9 +946,9 @@ case "${FORM}" in
     usage
     exit 0
     ;;
-  single|docker|cluster) ;;
+  single|docker|cluster|cluster-binary) ;;
   *)
-    echo "[ERROR] 未知形态：${FORM}（可选 single | docker | cluster）" >&2
+    echo "[ERROR] 未知形态：${FORM}（可选 single | docker | cluster | cluster-binary）" >&2
     usage
     exit 1
     ;;

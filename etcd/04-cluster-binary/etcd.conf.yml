@@ -1,0 +1,42 @@
+# =============================================================================
+# etcd 3 节点 Raft 集群节点配置模板（裸机二进制 + systemd）
+#
+# install-etcd-node.sh 会将本文件复制到 /etc/etcd/etcd.conf.yml，并按本节点自动生成：
+#   - name / data-dir / 日志路径
+#   - advertise-client-urls / initial-advertise-peer-urls（本节点 IP）
+#   - initial-cluster（全部节点 name=http://IP:2380，三节点完全一致）
+#   - initial-cluster-token（三节点必须一致，默认 etcd-cluster）
+#
+# 注意：同一集群所有节点的 initial-cluster 与 initial-cluster-token 必须完全一致；
+#       节点地址使用各节点真实可达 IP，不要使用 127.0.0.1。
+# =============================================================================
+
+# ---------- 成员身份 ----------
+name: __NODE_NAME__
+data-dir: /var/lib/etcd
+
+# ---------- 客户端访问 ----------
+listen-client-urls: http://0.0.0.0:2379
+advertise-client-urls: http://__NODE_IP__:2379
+
+# ---------- 节点间对等通信 ----------
+listen-peer-urls: http://0.0.0.0:2380
+initial-advertise-peer-urls: http://__NODE_IP__:2380
+initial-cluster: __INITIAL_CLUSTER__
+initial-cluster-state: new
+initial-cluster-token: __CLUSTER_TOKEN__
+
+# ---------- 日志 ----------
+logger: zap
+log-level: info
+log-outputs: [__LOG_FILE__]
+enable-log-rotation: true
+log-rotation-config-json: '{"maxsize": 100, "maxage": 7, "maxbackups": 5, "localtime": true, "compress": true}'
+
+# ---------- 存储与自动压缩 ----------
+quota-backend-bytes: 2147483648
+auto-compaction-mode: periodic
+auto-compaction-retention: "1"
+snapshot-count: 10000
+heartbeat-interval: 100
+election-timeout: 1000
