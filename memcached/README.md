@@ -1,6 +1,6 @@
 # Memcached 运维方案总览
 
-本目录提供 Memcached 在 Linux（CentOS 7/8/9、Ubuntu 20.04/22.04）上的三种落地形态：裸机单机、Docker 单机、twemproxy + 3 节点「集群」（代理侧分片）。所有 bash 脚本均为严格模式（`set -euo pipefail`）下的完整可执行脚本；Docker 部署统一使用 Compose V2 语法、固定镜像 tag（`memcached:1.6.47-alpine`）、`restart: unless-stopped`、固定 container_name 与自定义 bridge 网络，并尽量配置 healthcheck。
+本目录提供 Memcached 在 Linux（CentOS 7/8/9、Ubuntu 20.04/22.04）上的四种落地形态：裸机单机、Docker 单机、Docker twemproxy + 3 节点「集群」、裸机二进制 3 节点分片集群（每台 memcached + nutcracker）。所有 bash 脚本均为严格模式（`set -euo pipefail`）下的完整可执行脚本；Docker 部署统一使用 Compose V2 语法、固定镜像 tag（`memcached:1.6.47-alpine`）、`restart: unless-stopped`、固定 container_name 与自定义 bridge 网络，并尽量配置 healthcheck。
 
 ## 1. 特性与边界
 
@@ -19,15 +19,16 @@ Memcached 是高性能**纯内存** KV 缓存：数据全部驻留内存、读�
 > 2. 本方案所有形态统一 **`-U 0` 禁用 UDP 监听**；
 > 3. 能绑内网 IP 就不要绑 `0.0.0.0`；同机自用（仅本机进程访问）可直接绑 `127.0.0.1`。
 
-## 2. 三种部署形态
+## 2. 四种部署形态
 
 | 形态 | 目录 | 说明 | 一句话验证 |
 | --- | --- | --- | --- |
 | 裸机单机 | `01-standalone/` | systemd 直装，CentOS/Ubuntu 双分支一键脚本（`-m 2048 -c 65536 -U 0`） | `echo stats \| nc 127.0.0.1 11211 \| head` |
 | Docker 单机 | `02-docker/` | Compose V2 单容器 + healthcheck（`-m 1024 -c 8192 -U 0`） | `docker compose ps` 后执行上一行命令 |
-| twemproxy + 3 节点「集群」 | `03-cluster/` | 双 twemproxy 代理 + 3 个 memcached，**代理侧** ketama 一致性哈希分片 | `bash verify.sh` |
+| Docker twemproxy + 3 节点「集群」 | `03-cluster/` | 双 twemproxy 代理 + 3 个 memcached，**代理侧** ketama 一致性哈希分片 | `bash verify.sh` |
+| 裸机二进制 3 节点分片集群 | `04-cluster-binary/` | 三台机器每台 `memcached-cluster`（11211）+ `nutcracker`（代理 22121 / stats 22222） | `bash verify.sh` |
 
-> 03-cluster 的「集群」指代理侧分片：数据分散在 3 个后端节点，但**没有任何副本**，任一节点重启其上数据即丢失（需回源预热）。Memcached 原生没有集群协议，任何"集群"能力都来自客户端或代理层。
+> 03-cluster 与 04-cluster-binary 的「集群」均指代理侧分片：数据分散在 3 个后端节点，但**没有任何副本**，任一节点重启其上数据即丢失（需回源预热）。Memcached 原生没有集群协议，任何"集群"能力都来自客户端或代理层；04-cluster-binary 三台均运行配置一致的 nutcracker（三代理等价，可客户端配置多代理地址或前置 LB/VIP）。
 
 ## 3. 水平扩展三种方式对比
 
@@ -48,7 +49,7 @@ Memcached 是高性能**纯内存** KV 缓存：数据全部驻留内存、读�
 | `-U 0` | 禁用 UDP 监听 | 恒为 0 | **必设**，防被利用做 UDP 反射放大攻击；本方案所有形态统一禁用 |
 | `-t <num>` | 工作线程数 | 默认 4 | 建议 = CPU 核数，一般不超过 8，再多收益递减 |
 | `-l <addr>` | 监听地址 | 0.0.0.0（限内网） | 必须配合安全组/防火墙限制来源；仅本机使用可绑 127.0.0.1 |
-| `-u <user>` | 运行用户 | memcached（CentOS）/ memcache（Ubuntu） | 裸机部署时降权运行 |
+| `-u <user>` | 运行用户（依赖包服务） | memcached（CentOS）/ memcache（Ubuntu） | 裸机二进制集群由 systemd `User=` 降权运行，无需 `-u` 参数 |
 
 ## 5. 验证命令
 
@@ -93,20 +94,30 @@ memcached/
 │   └── install-memcached.sh     # 一键安装+配置+自启+验证脚本
 ├── 02-docker/                   # Docker 单机
 │   └── docker-compose.yml       # memcached:1.6.47-alpine + healthcheck
-└── 03-cluster/                  # twemproxy + 3 节点「集群」（代理侧分片）
-    ├── docker-compose.yml       # mc1/mc2/mc3 + twemproxy1/twemproxy2
-    ├── Dockerfile               # ubuntu:22.04 现场编译 nutcracker(twemproxy)
-    ├── nutcracker.yml           # 代理配置：ketama 分片、故障剔除
-    ├── verify.sh                # 写 20 个 key 验证分片与读写命中
-    ├── stop-all.sh              # 停止并清理
-    └── README.md                # 架构图、启动步骤、生产要点
+├── 03-cluster/                  # Docker twemproxy + 3 节点「集群」（代理侧分片）
+│   ├── docker-compose.yml       # mc1/mc2/mc3 + twemproxy1/twemproxy2
+│   ├── Dockerfile               # ubuntu:22.04 现场编译 nutcracker(twemproxy)
+│   ├── nutcracker.yml           # 代理配置：ketama 分片、故障剔除
+│   ├── verify.sh                # 写 20 个 key 验证分片与读写命中
+│   ├── stop-all.sh              # 停止并清理
+│   └── README.md                # 架构图、启动步骤、生产要点
+└── 04-cluster-binary/           # 裸机二进制 3 节点分片集群（每台 memcached + nutcracker）
+    ├── install-memcached-node.sh # 单节点安装（memcached + nutcracker，systemd）
+    ├── memcached-cluster.service # memcached 服务模板（-U 0 禁 UDP）
+    ├── nutcracker.service       # twemproxy 代理服务模板
+    ├── nutcracker.yml.tpl       # 代理配置模板（ketama/md5/auto_eject_hosts）
+    ├── verify.sh                # 3 节点分片 + 跨代理读写校验
+    ├── manage-local.sh          # 本机运维入口（被 manage.sh cluster-binary 转发）
+    └── README.md                # 裸机二进制架构/部署/离线/安全
 ```
 
 ## 8. 一键运维（manage.sh）
 
-三种部署形态的统一运维入口，用法：`./manage.sh <形态> <动作> [参数] [-y]`，
-形态取值 `single`（裸机）/ `docker`（单容器）/ `cluster`（分片集群）。
+四种部署形态的统一运维入口，用法：`./manage.sh <形态> <动作> [参数] [-y]`，
+形态取值 `single`（裸机）/ `docker`（单容器）/ `cluster`（Docker 分片集群）/ `cluster-binary`（裸机二进制 3 节点分片集群）。
 随时执行 `./manage.sh help` 查看完整中文用法矩阵。
+
+`cluster-binary`（`04-cluster-binary/`）委托 `manage-local.sh`，仅操作本机节点：`deploy / status / start / stop / restart / verify / upgrade`；三台分别 `deploy`（需 `MEMCACHED_CLUSTER_NODES` 与 root），全部完成后任意一台 `verify`。
 
 动作矩阵：
 
@@ -134,6 +145,10 @@ sudo ./manage.sh single deploy              # 裸机一键安装（-m 2048 -c 65
 ./manage.sh cluster drain mc2               # 运维窗口安全摘除 mc2（换机/换内存）
 ./manage.sh cluster undrain mc2             # mc2 回归 ketama 环（冷启动，命中率短暂下降）
 ./manage.sh cluster flush                   # 清空全部缓存（逐节点直发，需输入 yes）
+
+# 裸机二进制 3 节点集群（三台分别 deploy，任意一台 verify）
+sudo MEMCACHED_CLUSTER_NODES="mc1=IP1,mc2=IP2,mc3=IP3" ./manage.sh cluster-binary deploy
+./manage.sh cluster-binary verify
 ```
 
 运维要点：memcached 无副本，`drain`/`upgrade` 期间被摘除节点上的数据即丢失，请安排在
@@ -151,6 +166,7 @@ sudo ./manage.sh single deploy              # 裸机一键安装（-m 2048 -c 65
 | Docker 版本 | Kylin 自带源只有 `docker-engine 18.09` + `docker-compose 1.22(v1)`，**不支持本文的 Compose V2 写法**；改用 `download.docker.com/linux/static/stable/aarch64` 的静态包 + Compose V2 插件 |
 | 镜像准备 | 联网机器 `docker pull --platform linux/arm64 memcached:1.6.47-alpine` → `docker save` → 目标机 `docker load`（官方镜像有多架构变体） |
 | 03-cluster 构建 | 原 Dockerfile 需 `apt-get`/`git clone`，**离线目标机无法现场编译**；在联网机器 `docker buildx build --platform linux/arm64`（QEMU，实测约 20 分钟）后导入，目标机 `docker compose up -d --no-build` |
+| 04-cluster-binary 离线 | 需准备 `memcached` 系统包、编译工具链与 `nutcracker` 预编译二进制（`NUTCRACKER_BIN`）或 `twemproxy.tar.gz`（`TWEMPROXY_TARBALL`）；离线机优先使用预编译二进制，避免现场编译 |
 | 升级 | `upgrade` 会拉取新镜像，离线须先导入目标 tag 的镜像再执行 |
 | 宿主工具 | 麒麟最小化缺 `nc`：`yum install -y nmap-ncat`（`verify.sh` 与部分验证需要） |
 | 64KB 页 | **memcached 不受影响**（不用 jemalloc）；该坑只影响自编译 Redis 等使用 jemalloc 的软件 |

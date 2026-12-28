@@ -1,0 +1,25 @@
+# =============================================================================
+# Redis Cluster 单实例 systemd 服务模板（由 install-redis-node.sh 安装为
+# /etc/systemd/system/redis-cluster@.service，实例名即数据端口，如 7000 / 7001）
+# =============================================================================
+
+[Unit]
+Description=Redis Cluster node on port %i (middleware-deploy cluster-binary)
+Documentation=https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=redis
+Group=redis
+EnvironmentFile=/etc/redis-cluster/redis.env
+ExecStart=/usr/local/redis/bin/redis-server /etc/redis-cluster/redis-%i.conf
+ExecStop=/usr/local/redis/bin/redis-cli -p %i shutdown
+LimitNOFILE=65535
+TimeoutStopSec=60
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

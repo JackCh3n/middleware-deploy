@@ -1,0 +1,27 @@
+# =============================================================================
+# MinIO 4 节点分布式集群 systemd 服务模板（由 install-minio-node.sh 安装）
+# 占位符由安装脚本替换；配置目录 /etc/minio，环境文件 /etc/minio/minio.env
+# =============================================================================
+
+[Unit]
+Description=MinIO Object Storage Server (cluster-binary)
+Documentation=https://docs.min.io
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__MINIO_USER__
+Group=__MINIO_GROUP__
+WorkingDirectory=__MINIO_WORK_DIR__
+EnvironmentFile=__MINIO_ENV_FILE__
+ExecStart=__MINIO_BIN__ server __MINIO_SERVER_ARGS__ --address :__MINIO_API_PORT__ --console-address :__MINIO_CONSOLE_PORT__
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+TimeoutStopSec=30
+KillSignal=SIGTERM
+SendSIGKILL=yes
+
+[Install]
+WantedBy=multi-user.target

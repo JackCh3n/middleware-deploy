@@ -3,6 +3,7 @@
 # Redis 一键运维脚本（manage.sh）—— 四种部署形态的统一运维入口
 # 形态：standalone（01 裸机 systemd） / docker（02 单容器）
 #       / sentinel（03 一主二从三哨兵） / cluster（04 三主三从集群）
+#       / cluster-binary（05 裸机二进制 3 节点 × 2 实例，3 主 3 从）
 # 用法：./manage.sh <形态> <动作> [参数] [-y]
 #       不带参数或 ./manage.sh help 打印完整用法矩阵
 # 说明：
@@ -30,6 +31,11 @@ SA_DIR="${ROOT_DIR}/01-standalone"
 DC_DIR="${ROOT_DIR}/02-docker"
 SEN_DIR="${ROOT_DIR}/03-sentinel"
 CLU_DIR="${ROOT_DIR}/04-cluster"
+# cluster-binary 裸机集群形态委托给 05-cluster-binary/manage-local.sh（仅操作本机节点）
+if [ "${1:-}" = "cluster-binary" ]; then
+    shift
+    exec bash "${ROOT_DIR}/05-cluster-binary/manage-local.sh" ${1+"$@"}
+fi
 
 ASSUME_YES=0   # -y 标志：1 表示跳过破坏性动作确认
 FAILED=0       # verify 动作的失败断言计数
@@ -152,6 +158,7 @@ Redis 一键运维脚本 manage.sh
       -y 可放在任意参数位置：跳过破坏性动作（failover/upgrade）的确认
 形态：standalone（01 裸机）| docker（02 单容器）
       | sentinel（03 主从+哨兵）| cluster（04 三主三从集群）
+      | cluster-binary（05 裸机二进制 3 节点 × 2 实例，3 主 3 从）
 
 动作矩阵（Y 支持 / - 不适用）：
   动作                 standalone  docker  sentinel  cluster   说明
@@ -686,7 +693,7 @@ fi
 
 case "${FORM}" in
     standalone|docker|sentinel|cluster) ;;
-    *) usage; error "未知形态：${FORM}（可选 standalone|docker|sentinel|cluster）" ;;
+    *) usage; error "未知形态：${FORM}（可选 standalone|docker|sentinel|cluster|cluster-binary）" ;;
 esac
 
 case "${ACTION}" in

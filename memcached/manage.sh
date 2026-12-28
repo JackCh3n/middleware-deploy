@@ -15,6 +15,7 @@
 #           docker  = 02-docker（容器 memcached，宿主 11211）
 #           cluster = 03-cluster（mc1/mc2/mc3 宿主 11211-11213，
 #                     twemproxy1/2 数据端口宿主 22121/22122，stats 端口 22222/22223，代理侧 ketama 分片)
+#           cluster-binary = 04-cluster-binary（裸机 3 节点，每台 memcached 11211 + nutcracker 22121，systemd 托管）
 # 使用方式: ./manage.sh <形态> <动作> [参数] [-y]
 #           无参数或 help 打印中文用法矩阵；-y 跳过破坏性动作的 yes 确认
 # ============================================================
@@ -25,6 +26,11 @@ trap 'echo "[ERROR] 脚本在第 ${LINENO} 行执行失败（形态: ${FORM:-未
 
 # ---------- 基础路径与常量 ----------
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # 本脚本所在目录 = memcached/
+# cluster-binary 裸机集群形态委托给 04-cluster-binary/manage-local.sh（仅操作本机节点）
+if [ "${1:-}" = "cluster-binary" ]; then
+  shift
+  exec bash "${BASE_DIR}/04-cluster-binary/manage-local.sh" ${1+"$@"}
+fi
 DIR_SINGLE="${BASE_DIR}/01-standalone"
 DIR_DOCKER="${BASE_DIR}/02-docker"
 DIR_CLUSTER="${BASE_DIR}/03-cluster"
@@ -733,6 +739,7 @@ usage() {
   single   裸机单机（01-standalone，systemd 服务 memcached，127.0.0.1:11211）
   docker   Docker 单机（02-docker，容器 memcached，宿主 11211）
   cluster  twemproxy+3 节点分片集群（03-cluster，宿主 11211-11213 + 数据 22121/22122 + stats 22222/22223）
+  cluster-binary  裸机 3 节点分片集群（04-cluster-binary，每台 memcached 11211 + nutcracker 22121/stats 22222）
 
 动作矩阵:
   动作      single(裸机)                   docker(单容器)                 cluster(分片集群)
@@ -760,6 +767,8 @@ usage() {
   ./manage.sh cluster drain mc2                   # 运维窗口安全摘除 mc2（换机/换内存）
   ./manage.sh cluster undrain mc2                 # mc2 回归 ketama 环
   ./manage.sh cluster flush                       # 清空全部缓存（需输入 yes）
+  sudo MEMCACHED_CLUSTER_NODES="mc1=IP1,mc2=IP2,mc3=IP3" ./manage.sh cluster-binary deploy  # 三台分别执行
+  ./manage.sh cluster-binary verify               # 校验三节点分片与跨代理读写
 ==========================================================================
 USAGE_EOF
 }

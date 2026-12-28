@@ -1,6 +1,6 @@
 # MySQL 8.4 LTS 运维子方案
 
-本目录为中间件运维项目的 MySQL 子方案，提供三种部署形态，由浅入深覆盖单机交付到读扩展容灾。
+本目录为中间件运维项目的 MySQL 子方案，提供四种部署形态，由浅入深覆盖单机交付到读扩展容灾（含 Docker 与裸机二进制两类多机一主二从方案）。
 
 > **版本基线（2026-12）**：Docker 镜像与裸机主路径统一 **MySQL 8.4 LTS（当前 8.4.13）**。
 > MySQL 8.0 已于 **2026-04-30 EOL**（最终版 8.0.46），仅作为旧系统兼容分支保留：
@@ -12,9 +12,10 @@
 |---|---|---|---|
 | 裸机单机（社区源 yum/apt） | `01-standalone/` | 物理机/虚机直接安装，性能与内核参数完全可控 | `mysqladmin -uroot -p'密码' ping` |
 | Docker 单机 | `02-docker/` | 快速交付、环境隔离、便于升级与回滚 | `docker exec mysql mysqladmin ping -h127.0.0.1 -uroot -p'密码'` |
-| 一主二从 GTID 复制 | `03-master-slave/` | 读写分离、读扩展、手工容灾切换演练 | `bash verify.sh` 输出「主从复制验证通过」 |
+| 一主二从 GTID 复制（Docker） | `03-master-slave/` | 读写分离、读扩展、手工容灾切换演练 | `bash verify.sh` 输出「主从复制验证通过」 |
+| 一主二从 GTID 复制（裸机二进制） | `04-cluster-binary/` | 三台独立服务器、不使用 Docker 的生产多机形态 | 任意一台 `bash verify.sh` 输出「主从复制验证通过」 |
 
-> 安全提醒：所有默认密码均为 `ChangeMe_123`，**上线前必须修改**。涉及位置：
+> 安全提醒：默认密码均为占位值（通用 `ChangeMe_123`；裸机二进制 `04-cluster-binary` 因 validate_password MEDIUM 策略使用 `ChangeMe_123!` / `ChangeMe_Repl_123!`），**上线前必须修改**。涉及位置：
 > `01-standalone/install-mysql.sh` 顶部 `MYSQL_ROOT_PASS`；`03-master-slave/setup-replication.sh`
 > 与 `verify.sh` 顶部 `ROOT_PASS` / `REPL_PASS`；两份 `docker-compose.yml` 中的
 > `MYSQL_ROOT_PASSWORD` / `MYSQL_PASSWORD` 环境变量。
@@ -43,6 +44,13 @@ mysql/
     ├── setup-replication.sh         # 一键建立复制
     ├── verify.sh                    # 数据核对验证
     └── README.md                    # 本方案简版说明（架构图 / 故障演练）
+└── 04-cluster-binary/               # 方案四：裸机二进制一主二从 GTID 复制（三台 systemd）
+    ├── install-mysql-node.sh        # 单节点安装（第 1 个节点 master，其余 slave）
+    ├── my-cluster.cnf.tpl           # 集群节点配置模板
+    ├── setup-replication.sh         # 任意一台执行建立 GTID 复制
+    ├── verify.sh                    # 复制状态与主从数据同步校验
+    ├── manage-local.sh              # 本机运维入口（被 manage.sh cluster-binary 转发）
+    └── README.md                    # 裸机二进制集群架构/部署/密码/切换/安全
 ```
 
 ## 方案一：裸机单机（01-standalone）
@@ -110,6 +118,25 @@ bash verify.sh    # 期望输出「主从复制验证通过」
 docker exec mysql-slave1 mysql -uroot -p'你的密码' -e "SHOW REPLICA STATUS\G" \
   | grep -E "Replica_IO_Running|Replica_SQL_Running|Seconds_Behind_Source"
 ```
+
+## 方案四：裸机二进制一主二从 GTID 复制（04-cluster-binary）
+
+三台独立机器/虚机，每台安装 MySQL 服务端并由 systemd 托管（EL 服务名 `mysqld`、Ubuntu 服务名 `mysql`）。`MYSQL_CLUSTER_NODES` 第 1 个节点为 master，第 2/3 个节点为 slave，`server-id` 依次为 1/2/3，从库 `read_only=ON`。
+
+```bash
+cd mysql/04-cluster-binary
+# 三台分别执行（节点列表三台一致；两个默认密码均为占位，生产必须修改）
+sudo MYSQL_ROOT_PASS='你的强密码' MYSQL_REPL_PASS='你的复制强密码' \
+     MYSQL_CLUSTER_NODES="mysql1=192.168.10.61,mysql2=192.168.10.62,mysql3=192.168.10.63" \
+     bash install-mysql-node.sh
+# 三台安装完成后，在任意一台建立复制并验证
+sudo bash setup-replication.sh
+bash verify.sh
+```
+
+- 系统分支与 `01-standalone` 一致：EL8/EL9/Kylin V10（默认 el8）与 Ubuntu 22.04/24.04 走 8.4 LTS 源，EL7 与 Ubuntu 20.04 走 8.0 兼容分支；
+- 复制基于 GTID 自动定位（`SOURCE_AUTO_POSITION=1, GET_SOURCE_PUBLIC_KEY=1`），使用 `repl@'%'` 账号（`REPLICATION SLAVE`/`REPLICATION CLIENT`/`REPLICATION_SLAVE_ADMIN`/`PROCESS` + `db_repl_test.*` 校验权限），root 仅本机访问；`REPLICATION_SLAVE_ADMIN` 供 `setup-replication.sh` 远程配置复制，生产须限制 3306 来源为集群/运维内网；
+- 这是主从复制/手工切换方案，**不是自动故障转移集群**；路径 `/etc/mysql/cluster.env`（元数据）与 `/etc/mysql/cluster-secret.env`（0600 root:root 密码）、服务名、参数与切换/故障演练见 [`04-cluster-binary/README.md`](04-cluster-binary/README.md)。
 
 ## 主从复制原理简述
 
@@ -185,20 +212,22 @@ SHOW STATUS LIKE 'Rpl_semi_sync_source_clients';
 |---|---|---|---|---|
 | root | 管理员 | localhost / % | 安装后设置 / `MYSQL_ROOT_PASSWORD` | 全部 |
 | app | 业务读写（appdb） | % | `MYSQL_PASSWORD`；`init/01-init.sql` 另示例收敛为 SELECT/INSERT/UPDATE/DELETE | 02-docker |
-| repl | 复制专用（仅 REPLICATION SLAVE 权限） | % | `setup-replication.sh` 的 `REPL_PASS` | 03-master-slave |
+| repl | 复制专用（REPLICATION SLAVE/CLIENT、PROCESS，04 额外授予 REPLICATION_SLAVE_ADMIN 与 db_repl_test.* 供远程建复制/校验） | % | `setup-replication.sh` 的 `REPL_PASS`（03）；`MYSQL_REPL_PASS`（04） | 03-master-slave、04-cluster-binary |
 
 | 宿主机端口 | 实例 | 方案 |
 |---|---|---|
-| 3306 | 裸机单机 / mysql（Docker 单机）/ mysql-master | 01、02、03 |
+| 3306 | 裸机单机 / mysql（Docker 单机）/ mysql-master / 裸机二进制三节点（每台 3306） | 01、02、03、04 |
 | 3307 | mysql-slave1 | 03 |
 | 3308 | mysql-slave2 | 03 |
 
-安全基线：`repl` 账号仅授予 `REPLICATION SLAVE` 权限，禁止用于业务连接；生产环境建议将 `%` 收敛为
-具体网段并开启防火墙白名单；所有 `ChangeMe_123` 默认密码必须修改。
+安全基线：`repl` 账号仅授予复制相关权限（含 04 远程配置复制所需的 `REPLICATION_SLAVE_ADMIN` 动态权限及校验用测试库权限），禁止用于业务连接；生产环境建议将 `%` 收敛为
+具体网段并开启防火墙白名单；所有默认占位密码（`ChangeMe_123` / `ChangeMe_123!` / `ChangeMe_Repl_123!`）必须修改。
 
 ## 一键运维（manage.sh）
 
-`manage.sh` 是三种形态的统一运维入口，统一接口：`./manage.sh <形态> <动作> [参数] [-y]`。
+`manage.sh` 是四种形态的统一运维入口，统一接口：`./manage.sh <形态> <动作> [参数] [-y]`。
+
+`cluster-binary`（`04-cluster-binary/`）委托 `manage-local.sh`，仅操作本机节点：`deploy / setup / status / start / stop / restart / verify / upgrade`；三台分别 `deploy`，任意一台执行 `setup` 建复制后 `verify`。
 密码与 `03-master-slave/.env` 共享（`ROOT_PASS` / `REPL_PASS`），该文件由
 `setup-replication.sh`、`verify.sh` 与 `manage.sh` 共同读取，改一处即全量生效。
 
@@ -226,6 +255,9 @@ SHOW STATUS LIKE 'Rpl_semi_sync_source_clients';
 ./manage.sh docker upgrade 8.4.13 -y        # 单机容器换镜像升级
 ./manage.sh ms backup /data/mysql-bak       # 从库上全量备份
 ./manage.sh single upgrade 8.4.13           # 打印裸机升级步骤（不自动执行）
+sudo MYSQL_CLUSTER_NODES="mysql1=IP1,mysql2=IP2,mysql3=IP3" ./manage.sh cluster-binary deploy  # 三台分别执行
+./manage.sh cluster-binary setup            # 任意一台建立 GTID 复制
+./manage.sh cluster-binary verify           # 校验复制状态与主从数据同步
 ```
 
 ### -y 说明

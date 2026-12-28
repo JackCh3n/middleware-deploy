@@ -6,6 +6,7 @@
 #   single   裸机单机（01-standalone，systemd 服务 elasticsearch，/opt/elasticsearch + /etc/elasticsearch）
 #   docker   Docker 单机（02-docker，容器名 elasticsearch，宿主机 9200，网络 es-net）
 #   cluster  3 节点集群（03-cluster，es1/es2/es3，宿主机 9200/9202/9204，网络 es-cluster-net）
+#   cluster-binary  3 节点裸机二进制集群（04-cluster-binary，systemd，每台 1 节点）
 #
 # 用法：./manage.sh <形态> <动作> [参数] [-y]
 #   全局参数 -y：跳过交互确认（破坏性动作 upgrade 默认要求输入 yes）
@@ -19,6 +20,11 @@ set -euo pipefail
 
 # ------------------------------ 路径与常量 -----------------------------------
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# cluster-binary 裸机集群形态委托给 04-cluster-binary/manage-local.sh（仅操作本机节点）
+if [ "${1:-}" = "cluster-binary" ]; then
+  shift
+  exec bash "${ROOT_DIR}/04-cluster-binary/manage-local.sh" ${1+"$@"}
+fi
 SINGLE_DIR="${ROOT_DIR}/01-standalone"
 DOCKER_DIR="${ROOT_DIR}/02-docker"
 CLUSTER_DIR="${ROOT_DIR}/03-cluster"
@@ -55,9 +61,10 @@ usage() {
   single   裸机单机（01-standalone，systemd 服务 elasticsearch，/opt/elasticsearch + /etc/elasticsearch）
   docker   Docker 单机（02-docker，容器名 elasticsearch，宿主机 9200，网络 es-net）
   cluster  3 节点集群（03-cluster，es1/es2/es3，宿主机 9200/9202/9204，网络 es-cluster-net）
+  cluster-binary  3 节点裸机二进制集群（04-cluster-binary，systemd，每台 1 节点）
 
 动作矩阵：
-  三形态通用：
+  三形态通用（cluster-binary 见子目录 manage-local.sh）：
     deploy                  部署（single=执行 install-elasticsearch.sh，需 root；
                             docker=compose up -d + 检查/设置 vm.max_map_count + 等待 healthy + 打印版本；
                             cluster=执行 03-cluster/deploy.sh 一键组网 + 校验，含 sysctl 检查）
@@ -97,6 +104,8 @@ usage() {
   ./manage.sh cluster upgrade 9.7.0 -y      # 滚动升级三节点（需先 docker load 新镜像）
   ./manage.sh docker upgrade v9.7.0         # Docker 单机换镜像升级（需确认或 -y）
   ./manage.sh single upgrade 9.7.0          # 打印裸机手动升级步骤
+  sudo ES_CLUSTER_NODES="es1=IP1,es2=IP2,es3=IP3" ./manage.sh cluster-binary deploy  # 裸机二进制每台执行一次
+  ./manage.sh cluster-binary verify          # 裸机二进制集群 3 节点验证
   ./manage.sh help                          # 查看本用法
 EOF
 }

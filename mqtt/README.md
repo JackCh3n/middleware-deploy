@@ -21,6 +21,7 @@
 | 裸机单机 | `01-standalone/` | 物理机/虚机直接安装，systemd 托管 | `sudo bash install-emqx.sh`，`systemctl` 管理 |
 | Docker 单机 | `02-docker/` | 容器化单节点，部署快、升级回滚方便 | `docker compose up -d` |
 | 3 节点集群 | `03-cluster/` | 高可用、水平扩展（单机多容器演示，生产拆 3 台机） | `bash deploy.sh` + `bash verify.sh` |
+| 裸机二进制 3 节点集群 | `04-cluster-binary/` | 三台物理机/虚机、不使用 Docker 的生产多机形态 | 每台 `sudo bash install-emqx-node.sh`，`verify.sh` 校验 |
 
 ## 3. 端口清单
 
@@ -33,7 +34,7 @@
 | 18083 | Dashboard / REST API | Web 管理控制台 |
 | 4370 | 集群节点间通信 | Erlang 分布端口，仅集群形态需要，节点间互通放行（部分版本还使用 5369/gen_rpc） |
 
-> Docker 单机形态均映射到宿主机同端口；3 节点集群形态按节点错开（1883/1884/1885 等），详见 `03-cluster/README.md`。
+> Docker 单机形态均映射到宿主机同端口；3 节点 Docker 集群形态按节点错开（1883/1884/1885 等），详见 `03-cluster/README.md`；裸机二进制集群三台节点均使用默认端口（1883/8083/18083/4370，另涉及 4369/5369），详见 `04-cluster-binary/README.md`。
 
 ## 4. 默认账号与首次登录
 
@@ -42,6 +43,7 @@
 - Docker 形态通过环境变量初始化账号：
   - `EMQX_DASHBOARD__DEFAULT_USERNAME`（默认 `admin`）
   - `EMQX_DASHBOARD__DEFAULT_PASSWORD`（示例值 `ChangeMe_123`，**部署前必须修改**，两个 compose 文件中均已标注）
+- 裸机二进制集群通过 `EMQX_DASHBOARD_USER` / `EMQX_DASHBOARD_PASS`（默认 `admin` / `ChangeMe_123`；账号仅支持字母/数字/下划线，密码 8-64 位且需包含字母、数字、特殊字符中至少两类）与 `EMQX_NODE_COOKIE`（至少 16 位，三台一致）安装，凭据保存于 `/etc/emqx/cluster-secret.env`（0600 root:root），生产必须替换默认值。
 
 ## 5. 客户端验证命令
 
@@ -73,7 +75,7 @@ emqx ctl broker stats
 docker exec emqx2 emqx ctl broker stats
 ```
 
-跨节点消息路由验证（向节点 1 发布、从节点 3 订阅）已封装为 `03-cluster/verify.sh`，可直接执行。
+跨节点消息路由验证（向节点 1 发布、从节点 3 订阅）已封装为 `03-cluster/verify.sh`，可直接执行；裸机二进制集群对应 `04-cluster-binary/verify.sh`（三节点 1883/18083 可达、`emqx ctl cluster status` 含三节点、Dashboard API 登录、mosquitto 跨节点发布/订阅）。
 
 ## 7. 生产环境建议
 
@@ -81,12 +83,14 @@ docker exec emqx2 emqx ctl broker stats
 2. **启用 TLS**：客户端接入走 8883 端口（Dashboard「监听器」中配置证书），避免消息明文传输；Dashboard 自身建议仅限内网访问，或前置 Nginx 反向代理加 HTTPS；
 3. **配置 ACL 授权**：在「访问控制 -> 授权」中配置客户端对主题的发布/订阅权限（黑白名单），并将默认动作（no-match）收紧为拒绝；
 4. **修改默认口令**：首次登录强制改密务必执行；Docker 形态在部署前修改 compose 中的 `EMQX_DASHBOARD__DEFAULT_PASSWORD`；
-5. **集群安全**：三台机部署时节点间 4370（及 5369）仅在内网互通、不对公网暴露；`EMQX_NODE__COOKIE` 必须改为强随机值（镜像默认 cookie 是公开的）；
+5. **集群安全**：三台机部署时节点间 4370（及 4369/5369）仅在内网互通、不对公网暴露；`EMQX_NODE__COOKIE`（Docker）/ `EMQX_NODE_COOKIE`（裸机二进制）必须改为强随机值（镜像/脚本默认 cookie 是公开的占位值）；裸机二进制集群还必须开启客户端认证、ACL 与 TLS；
 6. **持久化与监控**：Docker 形态务必挂载 data/log 卷；日志配置轮转；可开启内置 Prometheus 指标对接现有监控体系。
 
 ## 8. 一键运维（manage.sh）
 
-三种部署形态的统一运维入口，用法：`./manage.sh <形态> <动作> [参数] [-y]`，形态取值 `single`（裸机单机）/ `docker`（单容器）/ `cluster`（3 节点集群）。随时执行 `./manage.sh help` 查看完整中文用法矩阵。
+四种部署形态的统一运维入口，用法：`./manage.sh <形态> <动作> [参数] [-y]`，形态取值 `single`（裸机单机）/ `docker`（单容器）/ `cluster`（Docker 3 节点集群）/ `cluster-binary`（裸机二进制 3 节点集群）。随时执行 `./manage.sh help` 查看完整中文用法矩阵。
+
+`cluster-binary`（`04-cluster-binary/`）委托 `manage-local.sh`，仅操作本机节点：`deploy / status / start / stop / restart / verify / upgrade`；三台分别 `deploy`（需 `EMQX_CLUSTER_NODES` 与 root），全部完成后任意一台 `verify`。
 
 动作矩阵：
 
@@ -120,6 +124,9 @@ docker exec emqx2 emqx ctl broker stats
 ./manage.sh docker upgrade 5.8.9                          # Docker 单机换镜像升级
 ./manage.sh single upgrade 5.8.9                          # 打印裸机手动升级步骤（不自动执行）
 ./manage.sh cluster status                                # 三节点 + 集群状态总览
+sudo EMQX_CLUSTER_NODES="emqx1=IP1,emqx2=IP2,emqx3=IP3" ./manage.sh cluster-binary deploy  # 裸机二进制每台执行一次
+./manage.sh cluster-binary status                         # 本机 systemd/ctl 状态
+./manage.sh cluster-binary verify                         # 3 节点集群/Dashboard/跨节点路由校验
 ```
 
 `-y` 说明：破坏性动作（`node-leave`、`upgrade`）默认要求交互式输入 `yes` 确认后才会执行；追加全局参数 `-y`（位置不限，例如 `./manage.sh cluster upgrade 5.8.9 -y`）可跳过确认，适用于自动化脚本，请确认已知晓影响后再使用。其余动作（deploy/status/start/stop/restart/verify/node-join）不破坏数据，无需确认。

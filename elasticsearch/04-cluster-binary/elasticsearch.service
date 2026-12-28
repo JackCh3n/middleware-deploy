@@ -1,0 +1,29 @@
+# =============================================================================
+# Elasticsearch 9.6.0 集群节点 systemd 服务单元模板（由 install-es-node.sh 安装）
+# 安装路径：/etc/systemd/system/elasticsearch.service
+# =============================================================================
+
+[Unit]
+Description=Elasticsearch 9.6.0 (middleware-deploy cluster-binary)
+Documentation=https://www.elastic.co/guide/en/elasticsearch/reference/9.6/index.html
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=elasticsearch
+Group=elasticsearch
+Environment=ES_PATH_CONF=/etc/elasticsearch
+ExecStart=/opt/elasticsearch/bin/elasticsearch
+WorkingDirectory=/opt/elasticsearch
+LimitNOFILE=65535
+LimitNPROC=4096
+TimeoutStartSec=120
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=10
+# Elasticsearch 停止时主进程以 SIGTERM/143 退出，视为正常停止
+SuccessExitStatus=143
+
+[Install]
+WantedBy=multi-user.target

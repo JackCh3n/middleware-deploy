@@ -1,6 +1,6 @@
 # Elasticsearch 9.6.0 运维方案总览
 
-本目录提供 Elasticsearch 9.6.0 在 Linux 上的三种落地形态：**裸机单机（systemd）→ Docker 单机 → 3 节点集群**。所有脚本遵循仓库统一规范：`#!/usr/bin/env bash` + `set -euo pipefail`、中文注释、`[INFO]/[ERROR]` 输出、固定镜像 tag、Compose V2 写法。
+本目录提供 Elasticsearch 9.6.0 在 Linux 上的四种落地形态：**裸机单机（systemd）→ Docker 单机 → Docker 3 节点集群 → 裸机二进制 3 节点集群**。所有脚本遵循仓库统一规范：`#!/usr/bin/env bash` + `set -euo pipefail`、中文注释、`[INFO]/[ERROR]` 输出、固定镜像 tag、Compose V2 写法。
 
 > 测试报告（Kafka + ES + Kibana 联调实测）：[`../docs/kafka-es-kibana-test-report.md`](../docs/kafka-es-kibana-test-report.md)
 
@@ -31,7 +31,7 @@
 ```text
 elasticsearch/
 ├── README.md                          # 本文件：总览、端口、快速开始、manage 矩阵、验证、升级、离线、安全、FAQ
-├── manage.sh                          # 统一运维入口（single|docker|cluster）
+├── manage.sh                          # 统一运维入口（single|docker|cluster|cluster-binary）
 ├── 01-standalone/
 │   ├── install-elasticsearch.sh       # 裸机一键安装（systemd，离线包优先，自带 JDK，SHA512 校验）
 │   ├── elasticsearch.service          # systemd 单元模板
@@ -46,15 +46,23 @@ elasticsearch/
     ├── verify.sh                      # 3 节点 healthy / _cat/nodes 3 节点 / 3 分片 1 副本索引 / 跨节点读写 / 清理
     ├── stop-all.sh                    # docker compose down -v 清理容器、网络与数据卷
     └── README.md                      # 集群架构/端口/环境变量/故障演练/多机生产改法/离线/清理/安全
+└── 04-cluster-binary/
+    ├── install-es-node.sh             # 单节点安装脚本（三台分别执行，静态 seed_hosts/initial_master_nodes）
+    ├── elasticsearch.yml              # 集群节点配置模板
+    ├── elasticsearch.service          # systemd 服务单元模板
+    ├── verify.sh                      # 3 节点 / health / 分片 STARTED / 跨节点读写校验
+    ├── manage-local.sh                # 本机运维入口（被 manage.sh cluster-binary 转发）
+    └── README.md                      # 裸机二进制集群架构/部署/参数/验证/离线/安全
 ```
 
-## 3. 三种形态对比与端口表
+## 3. 四种形态对比与端口表
 
 | 形态 | 目录 | 适用场景 | 部署载体 | 宿主机 HTTP 入口 | 内部 transport | 数据持久化 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 裸机单机 | `01-standalone/` | 物理机/虚机单节点 | systemd 服务 `elasticsearch`，`/opt/elasticsearch` + `/etc/elasticsearch` | `9200` | `9300`（单机不使用集群通信） | `/var/lib/elasticsearch` |
 | Docker 单机 | `02-docker/` | 开发/测试快速启动、与 Kibana 联调 | 容器 `elasticsearch` + 卷 `es-data`，网络 `es-net` | `9200`（`9200:9200`） | 容器内 `9300`，**不映射** | 命名卷 `es-data` |
 | 3 节点集群 | `03-cluster/` | 高可用演示/测试（可改多机生产） | 容器 `es1/es2/es3` + 卷 `es1-data`~`es3-data`，网络 `es-cluster-net` | `9200`（es1）/ `9202`（es2）/ `9204`（es3） | 容器内 `9300`（es1/es2/es3 互信），**不映射** | 命名卷 `es1-data`~`es3-data` |
+| 裸机二进制 3 节点集群 | `04-cluster-binary/` | 三台物理机/虚机、不使用 Docker 的生产多机形态 | 每台 systemd 服务 `elasticsearch`，`/opt/elasticsearch` + `/etc/elasticsearch`（tarball 自带 JDK） | 每台节点 `9200` | 每台节点 `9300`（仅节点间内网互通） | 每台节点 `/var/lib/elasticsearch` |
 
 端口说明：
 
@@ -68,7 +76,8 @@ elasticsearch/
 - 集群宿主机端口映射：`es1` `9200:9200`、`es2` `9202:9200`、`es3` `9204:9200`；
 - **单机与集群不能同时占用 9200**：裸机单机、`02-docker` 与 `03-cluster` 的 `es1` 都占用宿主机 `9200`，同机不要同时运行；
 - 网络隔离：`02-docker` 使用 `es-net`（显式 `name: es-net`），`03-cluster` 使用 `es-cluster-net`（显式 `name: es-cluster-net`），互不冲突；
-- Compose 项目名隔离：`02-docker` 与 `03-cluster` 顶层分别显式固定 `name: es-single` / `name: es-cluster`，避免各中间件同名 `02-docker`/`03-cluster` 目录导致项目名冲突（例如与 Kibana 同机部署时不再出现 orphan 警告）。
+- Compose 项目名隔离：`02-docker` 与 `03-cluster` 顶层分别显式固定 `name: es-single` / `name: es-cluster`，避免各中间件同名 `02-docker`/`03-cluster` 目录导致项目名冲突（例如与 Kibana 同机部署时不再出现 orphan 警告）；
+- 裸机二进制集群三台节点均监听 `9200/9300`（不需要错开端口），不同形态不要在同一台机器上同时启用；`9300` 仅在集群节点内网互通放行。
 
 ## 4. 与 Kibana 配合
 
@@ -114,6 +123,11 @@ cd elasticsearch/03-cluster && bash deploy.sh
 # 或统一入口
 cd elasticsearch && ./manage.sh cluster deploy
 
+# 裸机二进制 3 节点集群（三台机器分别执行，节点列表一致；全部完成后任意一台 verify）
+cd elasticsearch/04-cluster-binary
+sudo ES_CLUSTER_NODES="es1=192.168.10.21,es2=192.168.10.22,es3=192.168.10.23" bash install-es-node.sh
+bash verify.sh
+
 # 统一运维入口
 ./manage.sh help
 ```
@@ -152,6 +166,16 @@ cd elasticsearch && ./manage.sh cluster deploy
 - `verify.sh`：3 容器 running/healthy → `_cat/nodes` 3 节点 → `_cluster/health number_of_nodes=3` → 创建 `es-verify-<时间戳>`（3 主分片 1 副本）→ 等索引 health green 且 `_cat/shards` 中 STARTED 分片数=6 → es1 写、es3（9204）读校验，再 es2 写/es1 读、es3 写/es2 读校验 → 删除索引（trap 失败也清理）；
 - 清理：`bash stop-all.sh`（`docker compose down -v`，删除容器、网络与三个数据卷，数据清空）。
 
+### 8.1 04-cluster-binary 裸机二进制 3 节点集群
+
+详见 [`04-cluster-binary/README.md`](04-cluster-binary/README.md)。要点：
+
+- 三台机器分别执行 `install-es-node.sh`，安装到 `/opt/elasticsearch`（tarball 自带 JDK）、配置 `/etc/elasticsearch`、数据 `/var/lib/elasticsearch`、日志 `/var/log/elasticsearch`，由 systemd 服务 `elasticsearch` 托管；
+- 节点名默认按本机 IP 匹配 `ES_CLUSTER_NODES`（`es1=IP1,es2=IP2,es3=IP3`，恰好 3 个）；三节点配置 `discovery.seed_hosts` 为三节点 `IP:9300`、`cluster.initial_master_nodes` 为 `es1,es2,es3`、角色 `master,data,ingest`；
+- 默认堆 `-Xms512m -Xmx512m`，自动设置并持久化 `vm.max_map_count=262144`；默认关闭 security/enrollment/ML/GeoIP，仅用于内网演练；
+- 离线优先使用本地 tarball（`ES_TARBALL`/`ELASTICSEARCH_TARBALL` → 脚本同目录 → `/usr/local/src/`），x86_64 内置 9.6.0 SHA512 校验；
+- 安装后 `/etc/elasticsearch/cluster.env` 保存节点列表、节点名/IP、端口与版本，供 `verify.sh`/`manage-local.sh` 复用；三台完成后任意一台执行 `bash verify.sh` 校验 3 节点、3 主 1 副索引 6 分片 `STARTED` 与跨节点读写。
+
 ## 9. 统一运维入口 manage.sh
 
 ```bash
@@ -163,6 +187,7 @@ cd elasticsearch && ./manage.sh cluster deploy
 | `single` | `deploy` / `status` / `start` / `stop` / `restart` / `verify` / `upgrade <版本>`（仅打印手动步骤） |
 | `docker` | `deploy` / `status` / `start` / `stop` / `restart` / `verify` / `upgrade <版本>`（需本地镜像） |
 | `cluster` | `deploy` / `status` / `start` / `stop` / `restart` / `verify` / `node-stop <es1\|es2\|es3>` / `node-start <es1\|es2\|es3>` / `upgrade <版本>`（逐节点滚动） |
+| `cluster-binary` | `deploy`（本机节点，需 root 与 `ES_CLUSTER_NODES`）/ `status` / `start` / `stop` / `restart` / `verify`（集群级）/ `upgrade <版本>`（打印滚动步骤） |
 
 动作说明：
 
@@ -190,6 +215,8 @@ cd elasticsearch && ./manage.sh cluster deploy
 ./manage.sh cluster upgrade 9.7.0 -y      # 滚动升级（需先 docker load 新镜像）
 ./manage.sh docker upgrade v9.7.0         # Docker 单机升级（需确认或 -y）
 ./manage.sh single upgrade 9.7.0          # 打印裸机手动升级步骤（不自动执行）
+sudo ES_CLUSTER_NODES="es1=IP1,es2=IP2,es3=IP3" ./manage.sh cluster-binary deploy  # 裸机二进制每台执行一次
+./manage.sh cluster-binary verify          # 裸机二进制集群 3 节点 / 分片 / 跨节点读写
 ./manage.sh help
 ```
 
@@ -295,11 +322,11 @@ cd elasticsearch/03-cluster && bash deploy.sh
 
 ## 14. 安全说明（红线）
 
-- **默认关闭认证**：本方案所有形态默认 `xpack.security.enabled: false`、`xpack.security.enrollment.enabled: false`，**无认证、无 TLS、无默认账号口令**；任何能访问 `9200`（集群为 `9200/9202/9204`）的客户端都可以读写/删除索引、修改集群设置、执行管理 API。**仅限隔离内网/测试环境**，严禁暴露公网或不可信网络；
+- **默认关闭认证**：本方案所有形态（含裸机二进制集群）默认 `xpack.security.enabled: false`、`xpack.security.enrollment.enabled: false`，**无认证、无 TLS、无默认账号口令**；任何能访问 `9200`（Docker 集群为 `9200/9202/9204`，裸机二进制为每台节点 `9200`）的客户端都可以读写/删除索引、修改集群设置、执行管理 API。**仅限隔离内网/测试环境**，严禁暴露公网或不可信网络；
 - **生产必须启用 Elasticsearch security**：
   - `xpack.security.enabled: true`（9.6 默认开启），配置 TLS/HTTPS（HTTP 与 transport 证书）、强口令用户与最小权限角色（RBAC）；
   - 凭据/证书通过 Docker secrets、受控 `.env` 或外部密钥管理注入，禁止明文写入仓库或 compose 文件；
-  - 限制 `9200`（集群 `9200/9202/9204`）仅可信应用网段访问；`9300` 仅集群节点内网互信（多机生产），严禁对公网/业务网段开放；
+  - 限制 `9200`（Docker 集群 `9200/9202/9204`，裸机二进制每台 `9200`）仅可信应用网段访问；`9300` 仅集群节点内网互信（多机生产/裸机二进制集群），严禁对公网/业务网段开放；
 - **端口收敛**：演示形态下 Docker 单机/集群的 `9300` 不映射宿主机，减少暴露面；裸机单机 `9300` 仅本机/节点使用，如需多机请限制来源；
 - **防火墙按需**：`firewall-cmd` / `ufw` 仅放行实际启用的 HTTP 端口（建议 rich rule 限制来源网段），生产 `9300` 仅节点网段；
 - **Kibana 联调**：内网演练可双方关闭 security；生产需同时开启 Kibana 认证与 ES TLS/认证，并限制 Kibana `5601` 来源；
@@ -342,7 +369,8 @@ cd elasticsearch/03-cluster && bash deploy.sh
 | Compose 项目名 | `es-single`（02-docker）/ `es-cluster`（03-cluster） | 各自 `docker-compose.yml` 顶层 `name:` |
 | 集群节点 / 宿主机端口 | es1 `9200`、es2 `9202`、es3 `9204`（容器内 9200） | `03-cluster/docker-compose.yml` |
 | 集群网络 / 卷 | `es-cluster-net`；`es1-data`~`es3-data` | `03-cluster/docker-compose.yml` |
-| 集群 transport | 容器内 `9300`（不映射宿主机） | `03-cluster/docker-compose.yml` |
+| 集群 transport | 容器内 `9300`（不映射宿主机）；裸机二进制每台 `9300`（仅节点互信） | `03-cluster/docker-compose.yml` / `04-cluster-binary/` |
+| 裸机二进制集群 | 每台 1 节点；`ES_CLUSTER_NODES` 恰好 3 个；`/opt/elasticsearch` + `/etc/elasticsearch` + `/var/lib/elasticsearch` | `04-cluster-binary/install-es-node.sh` |
 | 安全/离线开关 | `xpack.security.enabled=false`、enrollment=false、ml=false、geoip.downloader=false | 所有形态（生产需开启安全） |
 | JVM 堆 | `-Xms512m -Xmx512m` | `ES_JAVA_OPTS` / `ES_HEAP_OPTS` / `jvm.options.d/heap.options` |
 | 等待超时 | 裸机健康 120s；容器 healthy/集群收敛 240s；verify 索引 green 90s | 各脚本（可用环境变量覆盖） |
@@ -353,4 +381,5 @@ cd elasticsearch/03-cluster && bash deploy.sh
 - 裸机单机：[`01-standalone/README.md`](01-standalone/README.md)
 - Docker 单机：[`02-docker/README.md`](02-docker/README.md)
 - 3 节点集群：[`03-cluster/README.md`](03-cluster/README.md)
+- 裸机二进制 3 节点集群：[`04-cluster-binary/README.md`](04-cluster-binary/README.md)
 - 测试报告（Kafka + ES + Kibana 联调）：[`../docs/kafka-es-kibana-test-report.md`](../docs/kafka-es-kibana-test-report.md)

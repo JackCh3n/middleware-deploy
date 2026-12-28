@@ -1,0 +1,21 @@
+# =============================================================================
+# Memcached 集群节点 systemd 服务模板（由 install-memcached-node.sh 安装为
+# /etc/systemd/system/memcached-cluster.service；与系统自带 memcached.service 区分）
+# =============================================================================
+
+[Unit]
+Description=Memcached node (middleware-deploy cluster-binary)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__APP_USER__
+Group=__APP_GROUP__
+ExecStart=__MEMCACHED_BIN__ -p __MEM_PORT__ -m __MEM_MB__ -c __MAX_CONN__ -l 0.0.0.0 -U 0 -t __THREADS__
+Restart=always
+RestartSec=5
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

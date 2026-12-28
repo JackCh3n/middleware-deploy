@@ -1,0 +1,35 @@
+# =============================================================================
+# Elasticsearch 9.6.0 三节点集群配置模板（由 install-es-node.sh 替换占位符生成）
+# 生成位置：/etc/elasticsearch/elasticsearch.yml（root:elasticsearch 0640）
+#
+# 说明：
+#   - 内网演练默认关闭 security / enrollment / ML / GeoIP 在线下载，
+#     仅适用于隔离内网/测试环境；生产必须开启认证、TLS 与强口令并限制来源。
+#   - node.name / discovery.seed_hosts / cluster.initial_master_nodes 由脚本按节点列表生成。
+#   - 堆内存参数由 /etc/elasticsearch/jvm.options.d/heap.options 提供。
+# =============================================================================
+
+cluster.name: __CLUSTER_NAME__
+node.name: __NODE_NAME__
+node.roles: [ master, data, ingest ]
+
+# 监听所有网卡便于本机探活；transport 对外通告节点 IP，确保三节点跨机互连
+network.host: 0.0.0.0
+network.publish_host: __NODE_IP__
+http.port: __HTTP_PORT__
+transport.port: __TRANSPORT_PORT__
+
+# 三节点集群发现（全部为候选 master，仅首次引导使用）
+discovery.seed_hosts: __SEED_HOSTS__
+cluster.initial_master_nodes: __INITIAL_MASTERS__
+
+# 数据与日志目录
+path.data: __DATA_DIR__
+path.logs: __LOG_DIR__
+
+# 内网演练：关闭 9.6 默认开启的安全功能（生产必须改为 true 并配置 TLS/强口令/用户）
+xpack.security.enabled: false
+xpack.security.enrollment.enabled: false
+# 关闭 ML 与 GeoIP 在线数据库下载（离线/低内存环境）
+xpack.ml.enabled: false
+ingest.geoip.downloader.enabled: false

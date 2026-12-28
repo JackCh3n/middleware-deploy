@@ -2,6 +2,7 @@
 # =============================================================================
 # MySQL 一键运维入口 manage.sh（统一接口：<形态> <动作> [参数] [-y]）
 # 形态：single（裸机 01-standalone）| docker（单容器 02-docker）| ms（一主二从 03-master-slave）
+#       | cluster-binary（04 裸机二进制一主二从 GTID 集群，每台 1 节点）
 # 动作：deploy / status / switchover / failover / upgrade / backup / verify / help
 # 说明：
 #   1. 密码统一读取 03-master-slave/.env（ROOT_PASS / REPL_PASS），与
@@ -16,6 +17,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STANDALONE_DIR="${SCRIPT_DIR}/01-standalone"
 DOCKER_DIR="${SCRIPT_DIR}/02-docker"
 MS_DIR="${SCRIPT_DIR}/03-master-slave"
+# cluster-binary 裸机集群形态委托给 04-cluster-binary/manage-local.sh（仅操作本机节点）
+if [ "${1:-}" = "cluster-binary" ]; then
+  shift
+  exec bash "${SCRIPT_DIR}/04-cluster-binary/manage-local.sh" ${1+"$@"}
+fi
 
 # .env 缺失时回退默认值（与 03-master-slave/docker-compose.yml 默认密码一致）
 if [ -f "${MS_DIR}/.env" ]; then . "${MS_DIR}/.env"; fi
@@ -223,8 +229,9 @@ usage() {
   single  裸机单机（01-standalone）
   docker  Docker 单机（02-docker，容器名 mysql）
   ms      一主二从 GTID 复制（03-master-slave）
+  cluster-binary  一主二从 GTID 复制裸机二进制集群（04-cluster-binary，每台 1 节点，第 1 个节点为 master）
 
-动作矩阵：
+动作矩阵（cluster-binary 见 04-cluster-binary/manage-local.sh）：
   动作        | single                 | docker                  | ms
   ------------+------------------------+-------------------------+--------------------------------------
   deploy      | 检测 root 后调用       | compose up -d 等        | up -d -> 等三库就绪 -> 建复制 ->
@@ -253,6 +260,9 @@ usage() {
   ./manage.sh docker upgrade 8.4.13 -y        # 单机容器换镜像升级
   ./manage.sh ms backup /data/mysql-bak       # 从库上全量备份
   ./manage.sh single verify                   # 裸机健康检查表读写往返
+  sudo MYSQL_CLUSTER_NODES="mysql1=IP1,mysql2=IP2,mysql3=IP3" ./manage.sh cluster-binary deploy  # 三台分别执行
+  ./manage.sh cluster-binary setup            # 任意一台执行：建立 GTID 复制
+  ./manage.sh cluster-binary verify           # 校验一主二从复制与数据同步
 EOF
 }
 

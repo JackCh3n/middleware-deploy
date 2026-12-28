@@ -1,0 +1,21 @@
+# =============================================================================
+# twemproxy(nutcracker) systemd 服务模板（由 install-memcached-node.sh 安装为
+# /etc/systemd/system/nutcracker.service）
+# =============================================================================
+
+[Unit]
+Description=twemproxy (nutcracker) for Memcached cluster (middleware-deploy)
+After=network-online.target memcached-cluster.service
+Wants=network-online.target memcached-cluster.service
+
+[Service]
+Type=simple
+User=__APP_USER__
+Group=__APP_GROUP__
+ExecStart=/usr/local/sbin/nutcracker -c /etc/nutcracker/nutcracker.yml -s __STATS_PORT__
+Restart=always
+RestartSec=5
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

@@ -1,12 +1,13 @@
 # Redis 多模式部署方案总览
 
-本目录提供 Redis 在 Linux（CentOS 7/8/9、Ubuntu 20.04/22.04）上的四种落地方式，覆盖单机、主从高可用、集群分片三类架构形态。所有 bash 脚本均为严格模式（`set -euo pipefail`）下的完整可执行脚本；Docker 部署统一使用 Compose V2 语法、固定镜像 tag、`restart: unless-stopped` 与自定义 bridge 网络。
+本目录提供 Redis 在 Linux（CentOS 7/8/9、Ubuntu 20.04/22.04）上的五种落地方式，覆盖单机、主从高可用、集群分片三类架构形态；其中 `05-cluster-binary` 为三台机器、每台 2 实例的裸机二进制集群。所有 bash 脚本均为严格模式（`set -euo pipefail`）下的完整可执行脚本；Docker 部署统一使用 Compose V2 语法、固定镜像 tag、`restart: unless-stopped` 与自定义 bridge 网络。
 
 ## 1. 版本说明
 
 | 交付物 | 内置版本 | 版本变量位置 |
 | --- | --- | --- |
 | 裸机源码编译（01-standalone） | redis-8.12.2 | `01-standalone/install-redis.sh` 顶部 `REDIS_VER` 变量（源码包下载地址随之变化） |
+| 裸机二进制集群（05-cluster-binary） | redis-8.12.2 | `05-cluster-binary/install-redis-node.sh` 顶部 `REDIS_VER` 变量（也支持 `REDIS_BIN_DIR` 预编译二进制） |
 | Docker 部署（02-docker / 03-sentinel / 04-cluster） | redis:8.12.2 | 各目录 `docker-compose.yml` 中 `image` 字段 |
 
 更换版本：修改 `REDIS_VER` 或 `image` tag 后重新执行对应脚本即可（8.x 系列内配置指令相互兼容）。
@@ -27,7 +28,7 @@
 | 部署复杂度 | 低 | 中（一键脚本） | 中高（一键脚本，多机需手工分工） |
 | 适用场景 | 开发测试、纯缓存、可容忍分钟级中断 | 中等数据量、高可用、读写分离 | 单机内存放不下（>20GB）、高写入吞吐 |
 
-选型建议：数据量小于单机内存且仅作缓存 → 单机；要求高可用但不需分片 → 哨兵；数据量大或写吞吐高 → Cluster。
+选型建议：数据量小于单机内存且仅作缓存 → 单机；要求高可用但不需分片 → 哨兵；数据量大或写吞吐高 → Cluster。多机生产不使用 Docker 时优先选 `05-cluster-binary`：三台机器每台运行 2 个 systemd 实例（7000/7001），共 3 主 3 从、16384 slots，主从跨机分布，容忍 1 台机器（1 主 1 从）故障。
 
 ## 3. 目录结构
 
@@ -46,13 +47,21 @@ redis/
 │   ├── docker-compose.yml
 │   ├── failover-test.sh          # 哨兵故障转移演练
 │   └── stop-all.sh               # 停止并清理全部容器/网络/卷
-└── 04-cluster/                   # 3 主 3 从 Cluster（docker compose）
-    ├── docker-compose.yml        # 6 个节点服务（宿主端口 7000-7005/17000-17005）
-    ├── redis-cluster.tpl.conf    # 节点配置模板（占位符由脚本替换）
-    ├── gen-configs.sh            # 生成 conf/node-1..6.conf
-    ├── create-cluster.sh         # 一键建群（IP 列表集中在顶部变量）
-    ├── destroy.sh                # 销毁集群并清理配置
-    └── README.md                 # 部署细节与多机部署说明
+├── 04-cluster/                   # 3 主 3 从 Cluster（docker compose）
+│   ├── docker-compose.yml        # 6 个节点服务（宿主端口 7000-7005/17000-17005）
+│   ├── redis-cluster.tpl.conf    # 节点配置模板（占位符由脚本替换）
+│   ├── gen-configs.sh            # 生成 conf/node-1..6.conf
+│   ├── create-cluster.sh         # 一键建群（IP 列表集中在顶部变量）
+│   ├── destroy.sh                # 销毁集群并清理配置
+│   └── README.md                 # 部署细节与多机部署说明
+└── 05-cluster-binary/            # 3 台 × 2 实例裸机二进制 Cluster（3 主 3 从）
+    ├── install-redis-node.sh     # 单节点安装（每台起 7000/7001 两个 systemd 实例）
+    ├── redis-cluster.conf.tpl    # 单实例配置模板
+    ├── redis-cluster@.service    # systemd 模板单元（实例名=端口）
+    ├── create-cluster.sh         # 任意一台建群（3 主 3 从、16384 slots）
+    ├── verify.sh                 # 6 实例 / 3 主 3 从 / 跨机主从 / 跨节点读写
+    ├── manage-local.sh           # 本机运维入口（被 manage.sh cluster-binary 转发）
+    └── README.md                 # 裸机二进制集群架构/部署/离线/安全
 ```
 
 ## 4. 各子目录部署步骤与验证命令
@@ -135,6 +144,22 @@ docker exec redis-node-1 redis-cli -p 7000 -a '<密码>' -c get hello
 ```
 
 多机部署（每台机器 1 个节点）说明见 `04-cluster/README.md`。
+
+### 4.5 05-cluster-binary —— 裸机二进制 3 节点 × 2 实例（3 主 3 从）
+
+适用于三台物理机/虚机、不使用 Docker 的生产多机场景。每台机器通过 `install-redis-node.sh` 部署 2 个 systemd 实例（默认 `7000`/`7001`，总线 `17000`/`17001`），三台共 6 个节点；三台完成后在任意一台执行 `create-cluster.sh` 建群（3 主 3 从、16384 slots，主从跨机分布）。
+
+```bash
+cd redis/05-cluster-binary
+# 三台分别执行（REDIS_CLUSTER_NODES 三台一致；默认密码 ChangeMe_123 必须修改）
+sudo REDIS_PASS='你的强密码'      REDIS_CLUSTER_NODES="redis1=192.168.10.41,redis2=192.168.10.42,redis3=192.168.10.43"      bash install-redis-node.sh
+# 三台安装完成后，在任意一台建群并验证
+sudo bash create-cluster.sh
+bash verify.sh
+```
+
+- 离线/预编译：可用 `REDIS_BIN_DIR=/path/to/redis/bin` 或把 `redis-server`/`redis-cli` 放到脚本同目录；否则源码编译核心（`make -C src`，需要 gcc 8+，CentOS 7 需 devtoolset-11，ARM64 自动 `MALLOC=libc` 规避 jemalloc 64KB 页问题）；
+- 详细参数、路径、防火墙与验证见 [`05-cluster-binary/README.md`](05-cluster-binary/README.md)。
 
 ## 5. 常用运维操作
 
@@ -247,6 +272,8 @@ docker compose start redis
 | 03-sentinel | 哨兵 | 26379 / 26380 / 26381 | redis-sentinel1 / 2 / 3 |
 | 04-cluster | 集群数据 | 7000-7005 | redis-node-1..6（各自容器内 7000） |
 | 04-cluster | 集群总线 | 17000-17005 | 节点间内部通信（bus），必须与数据端口同时放行 |
+| 05-cluster-binary | 集群数据 | 7000 / 7001（每台） | 每台 2 个 systemd 实例（`redis-cluster@7000` / `@7001`） |
+| 05-cluster-binary | 集群总线 | 17000 / 17001（每台） | 节点间内部通信（bus），仅节点内网互信放行 |
 
 防火墙放行示例：
 
@@ -268,6 +295,7 @@ ufw allow 6379/tcp
 | 02-docker | `conf/redis.conf` 的 `requirepass` + `docker-compose.yml` 的 `REDIS_PASS`（两处必须一致） |
 | 03-sentinel | `deploy.sh` 顶部 `REDIS_PASS`（生成全部配置时统一注入）+ `failover-test.sh` 顶部 `REDIS_PASS` |
 | 04-cluster | `redis-cluster.tpl.conf` 的 `requirepass` 与 `masterauth` + `create-cluster.sh` 顶部 `REDIS_PASS` |
+| 05-cluster-binary | 安装时 `REDIS_PASS` 环境变量（写入 `/etc/redis-cluster/redis.env`，0600 root:root；三台一致）；默认 `ChangeMe_123` 占位 |
 
 - 修改密码时避免包含空格及 `|`、`&` 等脚本特殊字符，或直接手工编辑对应配置文件。
 
@@ -278,10 +306,13 @@ ufw allow 6379/tcp
 - 哨兵端口（26379-26381）未设密码，仅允许运维网段访问。
 - `maxmemory` 按机器内存调整（建议不超过物理内存 70%）；持久化场景预留 fork 内存开销（与数据量同级）。
 - Cluster 多机部署务必同时放行数据端口与总线端口，否则节点相互发现会失败。
+- `05-cluster-binary` 在 ARM64（如麒麟 V10 64KB 页）源码编译时自动使用 `MALLOC=libc`，避免 jemalloc 启动报 `Unsupported system page size`。
 
 ## 8. 一键运维（manage.sh）
 
-`redis/manage.sh` 是四种部署形态的统一运维入口：部署、启停、状态查看、手动故障转移、在线备份、滚动升级与健康断言全部经 `./manage.sh <形态> <动作> [参数] [-y]` 完成。形态取值 `standalone | docker | sentinel | cluster`；不带参数或 `./manage.sh help` 打印完整用法矩阵。脚本顶部 `REDIS_PASS` 变量（支持环境变量覆盖）必须与各形态部署时的密码一致。
+`redis/manage.sh` 是五种部署形态的统一运维入口：部署、启停、状态查看、手动故障转移、在线备份、滚动升级与健康断言全部经 `./manage.sh <形态> <动作> [参数] [-y]` 完成。形态取值 `standalone | docker | sentinel | cluster | cluster-binary`；不带参数或 `./manage.sh help` 打印完整用法矩阵。脚本顶部 `REDIS_PASS` 变量（支持环境变量覆盖）必须与各形态部署时的密码一致。
+
+`cluster-binary`（裸机二进制 3 节点）委托 `05-cluster-binary/manage-local.sh`，仅操作本机节点：`deploy / create / status / start / stop / restart / verify / upgrade`，其中 `create` 在任意一台执行建群，`verify` 校验 6 实例 / 3 主 3 从 / 跨节点读写。
 
 ### 8.1 用法矩阵（形态 × 动作）
 
@@ -309,6 +340,11 @@ cd redis
 
 # 3) 集群滚动升级到 redis:8.12.2（自动按 cluster nodes 判断角色：先升全部从库再升主库，逐节点等待恢复）
 ./manage.sh cluster upgrade 8.12.2 -y
+
+# 4) 裸机二进制 3 节点集群（三台分别 deploy；任意一台 create 建群后 verify）
+sudo REDIS_CLUSTER_NODES="redis1=IP1,redis2=IP2,redis3=IP3" ./manage.sh cluster-binary deploy
+./manage.sh cluster-binary create
+./manage.sh cluster-binary verify
 ```
 
 ### 8.3 参数说明
@@ -316,5 +352,5 @@ cd redis
 - `-y`：全局标志，可放在任意参数位置；跳过破坏性动作（`failover` / `upgrade`）的交互确认。默认会提示 `输入 yes 继续`，输入非 `yes` 立即中止。
 - `backup [目录]`：可选参数指定备份落盘目录，缺省为脚本所在目录下 `./backup-<时间戳>`（standalone 升级另会自动生成 `backup-upgrade-<时间戳>` 存放配置与数据备份）。集群形态逐节点备份到 `<目录>/node-1/` … `<目录>/node-6/`。
 - `cluster failover <master端口>`：端口取 7000-7005，脚本自动在 `cluster nodes` 中定位该主节点的健康从库并对其执行 `cluster failover`，随后重印拓扑验证原主已降为 slave。
-- `upgrade <版本>`：版本格式 `X.Y` 或 `X.Y.Z`。docker 系形态即替换 compose 镜像 tag；standalone 通过 `REDIS_VER` 环境变量覆盖（install-redis.sh 已支持）重跑安装脚本完成升级。
+- `upgrade <版本>`：版本格式 `X.Y` 或 `X.Y.Z`。docker 系形态即替换 compose 镜像 tag；standalone 通过 `REDIS_VER` 环境变量覆盖（install-redis.sh 已支持）重跑安装脚本完成升级；`cluster-binary` 打印逐台滚动升级步骤（不自动执行）。
 

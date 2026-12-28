@@ -6,6 +6,7 @@
 #   single   裸机单机（01-standalone，systemd 服务 minio，9000/9001）
 #   docker   Docker 单机（02-docker，容器名 minio）
 #   cluster  4 节点分布式集群（03-cluster，minio1~minio4，EC:2）
+#   cluster-binary  4 节点裸机二进制集群（04-cluster-binary，systemd，每台 1 节点）
 #
 # 版本：RELEASE.2025-10-15T17-29-55Z（社区版已改为 source-only，镜像由
 #       ../02-docker/Dockerfile 从固定源码 tag 构建，离线机用 docker load 导入）
@@ -16,6 +17,11 @@ set -euo pipefail
 
 # ------------------------------ 路径与常量 -----------------------------------
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# cluster-binary 裸机集群形态委托给 04-cluster-binary/manage-local.sh（仅操作本机节点）
+if [ "${1:-}" = "cluster-binary" ]; then
+  shift
+  exec bash "${ROOT_DIR}/04-cluster-binary/manage-local.sh" ${1+"$@"}
+fi
 SINGLE_DIR="${ROOT_DIR}/01-standalone"
 DOCKER_DIR="${ROOT_DIR}/02-docker"
 CLUSTER_DIR="${ROOT_DIR}/03-cluster"
@@ -46,6 +52,7 @@ usage() {
   single   裸机单机（01-standalone，systemd 服务 minio）
   docker   Docker 单机（02-docker，容器名 minio）
   cluster  4 节点分布式集群（03-cluster，minio1~minio4）
+  cluster-binary  4 节点裸机二进制集群（04-cluster-binary，systemd，每台 1 节点）
 
 动作矩阵：
   三形态通用：
@@ -541,7 +548,7 @@ case "${FORM}" in
     ;;
   single|docker|cluster) ;;
   *)
-    echo "[ERROR] 未知形态：${FORM}（可选 single | docker | cluster）" >&2
+    echo "[ERROR] 未知形态：${FORM}（可选 single | docker | cluster | cluster-binary）" >&2
     usage
     exit 1
     ;;
