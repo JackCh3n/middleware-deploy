@@ -2,7 +2,7 @@
 
 一套覆盖 **Redis / Nginx / MQTT(EMQX) / MySQL / Oracle / Memcached / etcd / MinIO / Kafka / Elasticsearch / Kibana** 十一大常用中间件的运维部署方案库。
 每个中间件一个子目录（即一个独立方案），方案内按部署形态编号分级：
-**01-standalone（裸机单机）→ 02-docker（Docker 单机）→ 03/04（集群 / 高可用）**。
+**01-standalone（裸机单机）→ 02-docker（Docker 单机）→ 03/04（集群 / 高可用）**；多机裸机场景提供 `04-cluster-binary` / `05-cluster-binary`（裸机二进制集群，systemd 托管）。
 
 ## 总目录结构
 
@@ -23,16 +23,16 @@ middleware-deploy/
 │   └── etcd-kafka-binary-cluster-test-report.md # etcd / Kafka 裸机二进制 3 节点集群真机测试报告（100/101/102）
 ├── common/
 │   └── install-docker.sh      # 公共前置：Docker Engine + Compose 插件一键安装
-├── redis/                     # Redis：单机 / Docker / 主从+哨兵 / 3主3从 Cluster
+├── redis/                     # Redis：单机 / Docker / 主从+哨兵 / 3主3从 Cluster(Docker) / 05-cluster-binary(裸机3节点×2实例)
 ├── nginx/                     # Nginx：源码单机 / Docker / Keepalived 双机高可用
-├── mqtt/                      # MQTT(EMQX)：裸机 / Docker / 3 节点集群
-├── mysql/                     # MySQL 8.4 LTS：裸机 / Docker / 一主二从 GTID 复制
+├── mqtt/                      # MQTT(EMQX)：裸机 / Docker / 3 节点集群(Docker) / 04-cluster-binary(裸机3节点)
+├── mysql/                     # MySQL 8.4 LTS：裸机 / Docker / 一主二从 GTID(Docker) / 04-cluster-binary(裸机一主二从)
 ├── oracle/                    # Oracle：23ai Free 容器 / 19c 静默安装 / Data Guard 主备
-├── memcached/                 # Memcached：裸机 / Docker / twemproxy 3 节点分片集群
+├── memcached/                 # Memcached：裸机 / Docker / twemproxy 3 节点分片(Docker) / 04-cluster-binary(裸机3节点)
 ├── etcd/                      # etcd：裸机单机 / Docker 单机 / Docker 集群 / 裸机二进制集群
-├── minio/                     # MinIO：裸机单机 / Docker 单机 / 4 节点分布式集群
+├── minio/                     # MinIO：裸机单机 / Docker 单机 / 4 节点分布式(Docker) / 04-cluster-binary(裸机4节点)
 ├── kafka/                     # Kafka 4.4.0 KRaft：裸机单机 / Docker 单机 / Docker 集群 / 裸机二进制集群
-├── elasticsearch/             # Elasticsearch 9.6.0：裸机单机 / Docker 单机 / 3 节点集群
+├── elasticsearch/             # Elasticsearch 9.6.0：裸机单机 / Docker 单机 / 3 节点集群(Docker) / 04-cluster-binary(裸机3节点)
 ├── kibana/                    # Kibana 9.6.0：Docker（依赖 ES 单机 Docker es-net）
 ├── scripts/                   # CI 静态校验与发布制品构建脚本
 ├── .github/workflows/ci.yml   # GitHub Actions：校验 / 打 tag / Release / 镜像
@@ -44,16 +44,16 @@ middleware-deploy/
 
 | 中间件 | 裸机单机 | Docker 单机 | 集群 / 高可用 | 高可用能力 |
 |---|---|---|---|---|
-| Redis | `redis/01-standalone`（源码编译 8.12.2） | `redis/02-docker`（`redis:8.12.2`） | `redis/03-sentinel`（1主2从+3哨兵，自动故障转移）<br>`redis/04-cluster`（3主3从分片集群） | 主从热备 + 自动选主；Cluster 兼顾分片与高可用 |
+| Redis | `redis/01-standalone`（源码编译 8.12.2） | `redis/02-docker`（`redis:8.12.2`） | `redis/03-sentinel`（1主2从+3哨兵，自动故障转移）<br>`redis/04-cluster`（Docker 单机 6 容器 3主3从）<br>`redis/05-cluster-binary`（裸机 3 节点×2 实例，3主3从 16384 slots） | 主从热备 + 自动选主；Cluster 兼顾分片与高可用；裸机方案每台 2 实例、容忍 1 节点故障 |
 | Nginx | `nginx/01-standalone`（源码编译 1.30.9） | `nginx/02-docker`（`nginx:1.30.9-alpine`） | `nginx/03-ha-keepalived`（双机 Keepalived 主备 VIP，README 含双主变体） | VIP 秒级漂移，入口层无单点 |
-| MQTT (EMQX) | `mqtt/01-standalone`（官方软件源 5.8.9） | `mqtt/02-docker`（`emqx/emqx:5.8.9`） | `mqtt/03-cluster`（3 节点静态集群，消息跨节点路由） | 节点故障客户端重连其他节点，会话分布式 |
-| MySQL | `mysql/01-standalone`（MySQL 8.4 LTS 官方源 8.4.13；EL7 走 8.0 兼容分支） | `mysql/02-docker`（`mysql:8.4.13`） | `mysql/03-master-slave`（一主二从 GTID，含半同步开启方法） | 主库故障可提升从库；读写分离扩展路线见 README |
+| MQTT (EMQX) | `mqtt/01-standalone`（官方软件源 5.8.9） | `mqtt/02-docker`（`emqx/emqx:5.8.9`） | `mqtt/03-cluster`（Docker 单机 3 节点静态集群）<br>`mqtt/04-cluster-binary`（裸机 3 节点静态集群，`node@IP` + 三节点 seeds） | 节点故障客户端重连其他节点，会话分布式 |
+| MySQL | `mysql/01-standalone`（MySQL 8.4 LTS 官方源 8.4.13；EL7 走 8.0 兼容分支） | `mysql/02-docker`（`mysql:8.4.13`） | `mysql/03-master-slave`（Docker 一主二从 GTID）<br>`mysql/04-cluster-binary`（裸机 3 台一主二从 GTID，`setup-replication.sh` 建复制） | 主库故障可提升从库；读写分离扩展路线见 README；裸机方案需人工/脚本切换 |
 | Oracle | `oracle/02-standalone`（19c 静默安装） | `oracle/01-docker`（23ai Free 免许可） | `oracle/03-dataguard`（Data Guard 物理备库 + DG Broker） | 主备同步/LGWR SYNC，支持 switchover/failover |
-| Memcached | `memcached/01-standalone`（系统源安装） | `memcached/02-docker`（`memcached:1.6.47-alpine`） | `memcached/03-cluster`（twemproxy + 3 节点 ketama 分片） | 代理分片；无持久化，故障恢复靠重建缓存 |
+| Memcached | `memcached/01-standalone`（系统源安装） | `memcached/02-docker`（`memcached:1.6.47-alpine`） | `memcached/03-cluster`（Docker 单机双 twemproxy + 3 后端 ketama 分片）<br>`memcached/04-cluster-binary`（裸机 3 台，每台 memcached + nutcracker 22121/22222） | 代理分片；无持久化，故障恢复靠重建缓存 |
 | etcd | `etcd/01-standalone`（二进制 v3.7.5，systemd） | `etcd/02-docker`（`quay.io/coreos/etcd:v3.7.5`） | `etcd/03-cluster`（Docker 3 节点 Raft 静态集群）<br>`etcd/04-cluster-binary`（裸机二进制 3 节点 Raft 集群，每台 1 节点 systemd） | Raft 多数派自动选主，停 1 节点仍可读写 |
-| MinIO | `minio/01-standalone`（源码构建 `RELEASE.2025-10-15T17-29-55Z`） | `minio/02-docker`（固定 tag 源码构建镜像） | `minio/03-cluster`（4 节点 Erasure Coding 分布式） | EC:2，停 1 节点仍可读写；社区版已改为 source-only 分发 |
+| MinIO | `minio/01-standalone`（源码构建 `RELEASE.2025-10-15T17-29-55Z`） | `minio/02-docker`（固定 tag 源码构建镜像） | `minio/03-cluster`（Docker 单机 4 节点 Erasure Coding）<br>`minio/04-cluster-binary`（裸机 4 台分布式，EC:2） | EC:2，停 1 节点仍可读写；社区版已改为 source-only 分发；离线优先预置二进制 |
 | Kafka | `kafka/01-standalone`（4.4.0 KRaft + systemd，自动装 Temurin JDK 21） | `kafka/02-docker`（`apache/kafka:4.4.0`） | `kafka/03-cluster`（Docker 3 节点 KRaft combined 集群，宿主端口 9092/9094/9096）<br>`kafka/04-cluster-binary`（裸机二进制 3 节点 KRaft 集群，静态 voters，每台 1 节点 systemd） | Raft 控制器多数派（3 节点容忍 1 台故障），副本因子 3 / min.insync 2；无 ZooKeeper |
-| Elasticsearch | `elasticsearch/01-standalone`（9.6.0 tarball 自带 JDK + systemd） | `elasticsearch/02-docker`（`docker.elastic.co/elasticsearch/elasticsearch:9.6.0`，容器/主机名 `elasticsearch`，网络 `es-net`） | `elasticsearch/03-cluster`（3 节点 es1~es3，HTTP 9200/9202/9204） | 3 节点 master-eligible，3 主分片 1 副本可跨节点分布；默认关闭安全仅内网演练 |
+| Elasticsearch | `elasticsearch/01-standalone`（9.6.0 tarball 自带 JDK + systemd） | `elasticsearch/02-docker`（`docker.elastic.co/elasticsearch/elasticsearch:9.6.0`，容器/主机名 `elasticsearch`，网络 `es-net`） | `elasticsearch/03-cluster`（Docker 单机 3 节点 es1~es3，HTTP 9200/9202/9204）<br>`elasticsearch/04-cluster-binary`（裸机 3 节点，每台 HTTP 9200/transport 9300） | 3 节点 master-eligible，3 主分片 1 副本可跨节点分布；默认关闭安全仅内网演练 |
 | Kibana | —（仅 Docker 形态） | `kibana/02-docker`（`docker.elastic.co/kibana/kibana:9.6.0`，5601，外部网络 `es-net`） | — | 依赖 ES 单机 Docker（`elasticsearch:9200`），提供 Web 可视化与 `/api/status` 健康校验 |
 
 > 编号即建议的试用顺序：先单机跑通，再上 Docker，最后按容量/可用性需求选择集群方案。
@@ -72,9 +72,19 @@ cd etcd/03-cluster && bash deploy.sh             # 一键 3 节点 etcd 集群
 cd minio/03-cluster && bash deploy.sh            # 一键 4 节点 MinIO 分布式集群
 cd minio/02-docker && bash build-image.sh        # MinIO 社区版源码构建镜像（需联网，离线机用 docker load）
 cd kafka/03-cluster && bash deploy.sh            # 一键 Kafka 4.4 Docker 3 节点 KRaft 集群
-# 裸机二进制 3 节点集群（三台机器分别执行；节点列表与 cluster id 三台一致）
+# 裸机二进制集群（每台机器分别执行 install 脚本；节点列表三台/四台一致）
 cd etcd/04-cluster-binary && sudo ETCD_CLUSTER_NODES="etcd1=192.168.10.11,etcd2=192.168.10.12,etcd3=192.168.10.13" bash install-etcd-node.sh
 cd kafka/04-cluster-binary && sudo KAFKA_CLUSTER_NODES="kafka1=192.168.10.11,kafka2=192.168.10.12,kafka3=192.168.10.13" bash install-kafka-node.sh
+cd redis/05-cluster-binary && sudo REDIS_CLUSTER_NODES="redis1=192.168.10.11,redis2=192.168.10.12,redis3=192.168.10.13" bash install-redis-node.sh
+# Redis 三台安装完成后在任意一台建群并验证：
+cd redis/05-cluster-binary && sudo bash create-cluster.sh && bash verify.sh
+cd mysql/04-cluster-binary && sudo MYSQL_CLUSTER_NODES="mysql1=192.168.10.11,mysql2=192.168.10.12,mysql3=192.168.10.13" bash install-mysql-node.sh
+# MySQL 三台安装完成后在任意一台建复制并验证：
+cd mysql/04-cluster-binary && sudo bash setup-replication.sh && bash verify.sh
+cd mqtt/04-cluster-binary && sudo EMQX_CLUSTER_NODES="emqx1=192.168.10.11,emqx2=192.168.10.12,emqx3=192.168.10.13" bash install-emqx-node.sh
+cd minio/04-cluster-binary && sudo MINIO_CLUSTER_NODES="minio1=192.168.10.11,minio2=192.168.10.12,minio3=192.168.10.13,minio4=192.168.10.14" bash install-minio-node.sh
+cd memcached/04-cluster-binary && sudo MEMCACHED_CLUSTER_NODES="mc1=192.168.10.11,mc2=192.168.10.12,mc3=192.168.10.13" bash install-memcached-node.sh
+cd elasticsearch/04-cluster-binary && sudo ES_CLUSTER_NODES="es1=192.168.10.11,es2=192.168.10.12,es3=192.168.10.13" bash install-es-node.sh
 cd elasticsearch/03-cluster && bash deploy.sh    # 一键 Elasticsearch 9.6 3 节点集群
 cd kibana && ./manage.sh docker deploy           # 先启动 elasticsearch/02-docker（提供 es-net），再启动 Kibana
 ```
@@ -104,8 +114,22 @@ cd kibana && ./manage.sh docker deploy           # 先启动 elasticsearch/02-do
 ./manage.sh etcd cluster verify           # etcd Docker 集群 3 成员 / 1 leader / 跨节点读写校验
 ./manage.sh etcd cluster-binary deploy    # etcd 裸机二进制集群：本机节点部署（三台分别执行）
 ./manage.sh etcd cluster-binary verify    # etcd 裸机二进制集群 3 节点健康/成员/leader/读写
-./manage.sh minio cluster deploy          # 一键 MinIO 4 节点分布式集群
-./manage.sh minio cluster verify          # MinIO 4 节点 online / 跨节点对象读写校验
+./manage.sh redis cluster-binary deploy   # Redis 裸机二进制集群：本机节点部署（三台分别执行）
+./manage.sh redis cluster-binary create   # 任意一台建群：3 主 3 从 / 16384 slots
+./manage.sh redis cluster-binary verify   # Redis 二进制集群 6 实例 / 3 主 3 从 / 跨节点读写
+./manage.sh mysql cluster-binary deploy   # MySQL 裸机二进制集群：本机节点部署（三台分别执行）
+./manage.sh mysql cluster-binary setup    # 任意一台建立一主二从 GTID 复制
+./manage.sh mysql cluster-binary verify   # MySQL 二进制集群一主二从复制与数据同步校验
+./manage.sh mqtt cluster-binary deploy    # EMQX 裸机二进制集群：本机节点部署（三台分别执行）
+./manage.sh mqtt cluster-binary verify    # EMQX 二进制集群 3 节点 / Dashboard API / 跨节点路由
+./manage.sh memcached cluster-binary deploy # Memcached 裸机二进制集群：本机节点部署（三台分别执行）
+./manage.sh memcached cluster-binary verify # Memcached 二进制集群三后端分片 / 跨代理读写
+./manage.sh elasticsearch cluster-binary deploy # ES 裸机二进制集群：本机节点部署（三台分别执行）
+./manage.sh elasticsearch cluster-binary verify # ES 二进制集群 3 节点 / 分片 / 跨节点读写
+./manage.sh minio cluster deploy          # 一键 MinIO 4 节点分布式集群（Docker）
+./manage.sh minio cluster verify          # MinIO 4 节点 online / 跨节点对象读写校验（Docker）
+./manage.sh minio cluster-binary deploy   # MinIO 裸机二进制集群：本机节点部署（四台分别执行）
+./manage.sh minio cluster-binary verify   # MinIO 二进制集群 4 节点 online / 跨节点对象读写
 ./manage.sh kafka cluster deploy          # 一键 Kafka Docker 3 节点 KRaft 集群 + 校验
 ./manage.sh kafka cluster verify          # Docker 集群 3 容器 / 3 voter / 3 broker / ISR=3 / 跨节点读写
 ./manage.sh kafka cluster node-stop kafka3 # Docker Kafka 故障演练：停单节点（仍可读写）
@@ -123,10 +147,10 @@ cd kibana && ./manage.sh docker deploy           # 先启动 elasticsearch/02-do
 
 ## 统一规范（全库约定）
 
-1. **密码必须修改**：所有脚本/编排文件中密码统一以 `ChangeMe_123` 占位并集中在文件顶部变量区，投产前逐一替换；建议入库前接入配置管理或密钥管理。
+1. **密码必须修改**：所有脚本/编排文件中密码统一以 `ChangeMe_123`（MySQL 因 validate_password MEDIUM 策略使用 `ChangeMe_123!` / `ChangeMe_Repl_123!`；EMQX 另含 `EMQX_NODE_COOKIE`）占位并集中在文件顶部变量区，投产前逐一替换；多机集群要求各节点密码/密钥/Cookie 完全一致；建议入库前接入配置管理或密钥管理。
 2. **脚本规范**：bash 一律 `#!/usr/bin/env bash` + `set -euo pipefail`，中文注释，`[INFO]/[ERROR]` 进度输出，出错即停；CentOS 与 Ubuntu 双分支兼容。
 3. **容器规范**：Compose V2 写法（`docker compose`），固定镜像版本 tag，`restart: unless-stopped`，自定义 bridge 网络，固定 container_name，关键服务带 healthcheck。
-4. **防火墙原则**：只放行规划端口与来源网段（见 `docs/port-plan.md`）；Memcached/Redis 等无鉴权或弱鉴权服务严禁暴露公网；Kafka 默认 PLAINTEXT 无认证、ES/Kibana 默认关闭安全（`xpack.security.enabled: false`）仅用于内网/演练，生产必须启用 SASL/TLS/ACL 与 ES security/TLS/强口令并限制来源。
+4. **防火墙原则**：只放行规划端口与来源网段（见 `docs/port-plan.md`）；Memcached/Redis 等无鉴权或弱鉴权服务严禁暴露公网；Kafka 默认 PLAINTEXT 无认证、EMQX 默认未启用客户端认证/ACL/TLS、ES/Kibana 默认关闭安全（`xpack.security.enabled: false`）仅用于内网/演练，生产必须启用 SASL/TLS/ACL、EMQX 认证/ACL/TLS 与 ES security/TLS/强口令并限制来源；MySQL 只能通过内网/白名单访问 3306 且必须修改 root/repl 默认密码。
 5. **换行符**：脚本均为 LF。若曾在 Windows 上编辑过，执行前先 `sed -i 's/\r$//' 文件名` 或用 `dos2unix` 处理。
 
 ## 运维建议
@@ -145,7 +169,8 @@ cd kibana && ./manage.sh docker deploy           # 先启动 elasticsearch/02-do
 |---|---|---|
 | x86_64 + Debian/Ubuntu/CentOS | ✅ 已实测 | Memcached 全 Docker 形态在 Debian 12 上验证通过（见 `docs/memcached-test-report.md`）；etcd / MinIO 及版本升级在 CentOS 7.9（100/101/102）验证通过（见 `docs/etcd-minio-test-report.md`）；Kafka 4.4.0 / Elasticsearch 9.6.0 / Kibana 9.6.0 在 CentOS 7.9（100/101）离线验证通过（见 `docs/kafka-es-kibana-test-report.md`）；etcd / Kafka 裸机二进制 3 节点集群在 CentOS 7.9（100/101/102）验证通过（见 `docs/etcd-kafka-binary-cluster-test-report.md`） |
 | **aarch64 信创（银河麒麟 V10 / 鲲鹏 920）** | ✅ 已实测 | Memcached 全 Docker 形态在麒麟 V10 aarch64（64KB 页 / cgroup v1 / 无外网）验证通过（见 `docs/memcached-arm-test-report.md`） |
-| 信创离线环境 | 📄 有专门指南 | Docker 静态安装、arm64 镜像离线导入、跨架构构建 twemproxy：见 `docs/arm-offline-deploy.md` |
+| 信创离线环境 | 📄 有专门指南 | Docker 静态安装、arm64 镜像离线导入、跨架构构建 twemproxy：见 `docs/arm-offline-deploy.md`；Redis 裸机二进制集群在 ARM64 源码编译自动使用 `MALLOC=libc` 规避 jemalloc 64KB 页问题 |
+| 新增裸机二进制集群 | 🔄 已通过静态校验 | Redis / MySQL / MinIO / EMQX / Memcached / Elasticsearch 的 `04-cluster-binary`（Redis 为 `05-cluster-binary`）脚本已通过 `bash scripts/ci-validate.sh`，待真机多节点实测后补充测试报告；部署前请先按各子目录 README 核对系统/离线包/端口与安全项 |
 
 > 架构要点：本库 Docker 形态依赖的官方镜像（memcached/redis/nginx/mysql/emqx/ubuntu/kafka/elasticsearch/kibana）均有多架构变体，
 > 用 `docker pull --platform linux/arm64` 即可取得；`03-cluster` 的 twemproxy 需源码编译，
