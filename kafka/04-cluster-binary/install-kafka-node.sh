@@ -279,6 +279,13 @@ if ! local_ip_present "${NODE_IP}"; then
   fi
 fi
 
+# 防误用：三台都只执行首台命令且未传 KAFKA_CLUSTER_ID 时，各节点会各自生成不同的 cluster id，
+# 无法组成同一个 KRaft 集群。非首节点首次初始化必须显式复用首节点的 cluster id。
+if [ -z "${KAFKA_CLUSTER_ID}" ] && [ "${NODE_INDEX}" -ne 0 ] \
+   && [ ! -f "${DATA_DIR}/meta.properties" ] && [ ! -s "${CLUSTER_ID_FILE}" ]; then
+  error "节点 ${NODE_NAME} 首次初始化必须传入与首节点一致的 KAFKA_CLUSTER_ID（否则三节点会各自生成不同 cluster id 无法组网）。请先在 ${CLUSTER_NAMES[0]}（${CLUSTER_IPS[0]}）执行安装或生成 cluster id，读取其 ${CLUSTER_ID_FILE} 后以 KAFKA_CLUSTER_ID=<cluster-id> 重试"
+fi
+
 VOTERS=""
 BOOTSTRAP_SERVERS=""
 for ((i = 0; i < ${#CLUSTER_NAMES[@]}; i++)); do
