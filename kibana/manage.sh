@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Kibana 9.6.0 一键运维脚本 manage.sh —— Docker 单机形态统一运维入口
+# Kibana 9.6.0 一键运维脚本 manage.sh —— 裸机单机 / Docker 单机统一运维入口
 #
 # 形态：
+#   single   裸机单机（01-standalone，systemd 服务 kibana，/opt/kibana + /etc/kibana，
+#            默认端口 5601，需要可访问的 Elasticsearch 9.6.0，默认 http://127.0.0.1:9200）
 #   docker   Docker 单机（02-docker，容器名 kibana，宿主机 5601，外部网络 es-net）
-#            （Kibana 方案仅支持 Docker 形态，不支持裸机/集群）
+#            （Kibana 方案支持 single 裸机 / docker 容器，不支持 cluster 形态）
 #
-# 用法：./manage.sh docker <动作> [参数] [-y]
-#   全局参数 -y/--yes：位置不限，跳过交互确认（破坏性动作 upgrade 默认要求输入 yes）
+# 用法：./manage.sh <形态> <动作> [参数] [-y]
+#   全局参数 -y/--yes：位置不限，跳过交互确认（docker upgrade 默认要求输入 yes）
 #
 # 依赖：
-#   - 必须先在 elasticsearch/02-docker 启动 Elasticsearch 9.6.0 单机 Docker
+#   - single：需要可访问的 Elasticsearch 9.6.0（裸机 ES 默认 http://127.0.0.1:9200；
+#     可用 KIBANA_ES_HOSTS 指定地址或集群节点列表，ES 开启安全认证时配置用户名/密码/CA）；
+#   - docker：必须先在 elasticsearch/02-docker 启动 Elasticsearch 9.6.0 单机 Docker
 #     （容器名/主机名 elasticsearch，网络 es-net，端口 9200，内网演练关闭 security）；
-#   - 本方案复用外部网络 es-net（external: true）访问 http://elasticsearch:9200，
+#     本形态复用外部网络 es-net（external: true）访问 http://elasticsearch:9200，
 #     部署/升级前会检查 docker network inspect es-net，不存在则明确提示先部署 ES。
 #
 # 版本：Kibana 9.6.0（官方 Docker 镜像 docker.elastic.co/kibana/kibana:9.6.0，
@@ -34,8 +38,38 @@ set -euo pipefail
 
 # ------------------------------ 路径与常量 -----------------------------------
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SINGLE_DIR="${ROOT_DIR}/01-standalone"
 DOCKER_DIR="${ROOT_DIR}/02-docker"
 DOCKER_COMPOSE_FILE="${DOCKER_DIR}/docker-compose.yml"
+
+# single 形态提前转发，避免下方 Docker 默认变量覆盖用户传入的 KIBANA_PORT/KIBANA_HOST/KIBANA_VER 等环境变量
+FIRST_FORM=""
+for arg in "$@"; do
+  case "${arg}" in
+    -y|--yes) continue ;;
+  esac
+  FIRST_FORM="${arg}"
+  break
+done
+if [ "${FIRST_FORM}" = "single" ]; then
+  SINGLE_ARGS=()
+  SINGLE_FORM_REMOVED=0
+  for arg in "$@"; do
+    case "${arg}" in
+      -y|--yes) continue ;;
+    esac
+    if [ "${SINGLE_FORM_REMOVED}" -eq 0 ] && [ "${arg}" = "single" ]; then
+      SINGLE_FORM_REMOVED=1
+      continue
+    fi
+    SINGLE_ARGS+=("${arg}")
+  done
+  [ -f "${SINGLE_DIR}/manage-local.sh" ] || {
+    echo "[ERROR] 未找到 ${SINGLE_DIR}/manage-local.sh" >&2
+    exit 1
+  }
+  exec bash "${SINGLE_DIR}/manage-local.sh" ${SINGLE_ARGS[@]+"${SINGLE_ARGS[@]}"}
+fi
 
 KIBANA_VER="9.6.0"                                       # 默认版本（兜底提示用）
 KIBANA_IMAGE_REPO="docker.elastic.co/kibana/kibana"      # 官方 Docker 镜像仓库
@@ -58,20 +92,33 @@ die()      { echo "[ERROR] $*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
-用法：./manage.sh docker <动作> [参数] [-y]
+用法：./manage.sh <形态> <动作> [参数] [-y]
 
 形态：
+  single   裸机单机（01-standalone，systemd 服务 kibana，/opt/kibana + /etc/kibana，
+           默认监听 0.0.0.0:5601，需要可访问的 Elasticsearch 9.6.0，默认 http://127.0.0.1:9200）
   docker   Docker 单机（02-docker，容器名 kibana，宿主机 5601，外部网络 es-net）
-           （本方案仅支持 docker 形态，不支持 single/cluster）
+           （支持 single | docker 两种形态，不支持 cluster）
 
 依赖：
-  Kibana 必须复用 Elasticsearch 9.6.0 单机 Docker 的外部网络 es-net，
-  部署/升级前需先启动 ES 单机 Docker（容器名/主机名 elasticsearch，端口 9200）：
-    cd ../elasticsearch && ./manage.sh docker deploy
-    # 或在仓库根目录：cd elasticsearch && ./manage.sh docker deploy
-    # 或直接：cd elasticsearch/02-docker && docker compose up -d
+  single：先启动可访问的 Elasticsearch 9.6.0（裸机单机：elasticsearch/01-standalone；
+          也可用 KIBANA_ES_HOSTS 指向 ES 集群，ES 启用安全认证时配置 KIBANA_ES_USERNAME/
+          KIBANA_ES_PASSWORD/KIBANA_ES_CA_CERT）。
+  docker：必须复用 Elasticsearch 9.6.0 单机 Docker 的外部网络 es-net，
+          部署/升级前需先启动 ES 单机 Docker（容器名/主机名 elasticsearch，端口 9200）：
+            cd ../elasticsearch && ./manage.sh docker deploy
+            # 或在仓库根目录：cd elasticsearch && ./manage.sh docker deploy
+            # 或直接：cd elasticsearch/02-docker && docker compose up -d
 
-动作矩阵：
+single 形态动作（详细说明见 01-standalone/README.md）：
+    deploy                  执行 install-kibana.sh 安装/重装本机 Kibana（需 root）
+    status                  查看 systemd 状态、配置摘要、/api/status 与 ES 集群 health
+    start | stop | restart  启停 systemd 服务 kibana（start/restart 后等待 /api/status available）
+    verify                  systemd active + /api/status available + ES 连通/health
+    upgrade <版本>          打印裸机手动升级步骤（不自动执行）
+    logs                    跟踪 journald 日志（journalctl -u kibana -n 100 -f）
+
+docker 形态动作矩阵：
   deploy                  部署（检查 es-net → docker compose up -d → 等待容器 kibana
                           healthy（最多 300 秒）→ 校验 /api/status available → 打印访问地址）
   status                  查看状态（compose ps + 容器状态 + 本地镜像 tag + /api/status
@@ -86,13 +133,15 @@ usage() {
   help                    查看本用法
 
 参数：
-  <版本>     形如 9.7.0 或 v9.7.0（也允许 9.7.0-test 后缀；规范化为无 v，对应镜像
-             docker.elastic.co/kibana/kibana:9.7.0；升级前需本地已有该镜像）
-  -y         全局参数，位置不限；跳过 upgrade 的交互确认
+  <版本>     形如 9.7.0 或 v9.7.0（也允许 9.7.0-test 后缀；规范化为无 v；docker 对应镜像
+             docker.elastic.co/kibana/kibana:9.7.0；升级前需本地已有该镜像/裸机 tarball）
+  -y         全局参数，位置不限；跳过 docker upgrade 的交互确认
 
 说明：
-  - 依赖 ES 9.6.0 单机 Docker 先启动并创建 es-net；es-net 不存在时 deploy/upgrade 会报错并提示先部署 ES；
-  - 离线部署：有网机器 docker pull / docker save，离线机 docker load -i kibana-9.6.0.tar；
+  - single 依赖可访问的 ES 9.6.0（默认本机 9200）；docker 依赖 ES 单机 Docker 创建 es-net；
+  - 离线部署（single）：把 kibana-9.6.0-linux-x86_64.tar.gz 或 ...-aarch64.tar.gz 放到
+    /usr/local/src/ 或 01-standalone/，或设置 KIBANA_TARBALL=/path/...；
+    离线部署（docker）：有网机器 docker pull / docker save，离线机 docker load -i kibana-9.6.0.tar；
   - 验证接口：curl -fsS http://127.0.0.1:5601/api/status（overall level=available）；
     容器内联调：docker exec kibana curl -fsS http://elasticsearch:9200/_cluster/health；
   - 浏览器访问：http://<宿主机IP>:5601（5601 仅建议对运维网段开放）；
@@ -100,14 +149,19 @@ usage() {
     ERROR/WARN 因关闭 ML/推断端点/无认证导致，不影响 overall level=available，可忽略。
 
 示例：
-  ./manage.sh docker deploy                 # 部署（需先启动 ES 单机 Docker）
-  ./manage.sh docker status                 # 查看状态与版本/联调情况
-  ./manage.sh docker verify                 # 完整验证
-  ./manage.sh docker restart                # 重启并等待 healthy + /api/status available
-  ./manage.sh docker logs                   # 跟踪日志
-  ./manage.sh docker upgrade 9.7.0 -y       # 升级（需先 docker load 新镜像）
-  ./manage.sh docker upgrade v9.7.0         # 交互确认后升级
-  ./manage.sh help                          # 查看本用法
+  sudo ./manage.sh single deploy           # 裸机单机安装（需 root + ES 已启动）
+  ./manage.sh single status                # 裸机 systemd 状态/配置/API/ES 联调
+  ./manage.sh single verify                # 裸机单机完整验证
+  ./manage.sh single upgrade 9.7.0         # 打印裸机手动升级步骤
+  ./manage.sh single logs                  # 跟踪 journald 日志
+  ./manage.sh docker deploy                # Docker 部署（需先启动 ES 单机 Docker）
+  ./manage.sh docker status                # 查看状态与版本/联调情况
+  ./manage.sh docker verify                # Docker 完整验证
+  ./manage.sh docker restart               # 重启并等待 healthy + /api/status available
+  ./manage.sh docker logs                  # 跟踪容器日志
+  ./manage.sh docker upgrade 9.7.0 -y      # 升级（需先 docker load 新镜像）
+  ./manage.sh docker upgrade v9.7.0        # 交互确认后升级
+  ./manage.sh help                         # 查看本用法
 EOF
 }
 
@@ -494,7 +548,7 @@ case "${FORM}" in
     ;;
   docker) ;;
   *)
-    echo "[ERROR] 未知形态：${FORM}（Kibana 方案仅支持 docker 形态，用法：./manage.sh docker <动作>）" >&2
+    echo "[ERROR] 未知形态：${FORM}（Kibana 方案支持 single | docker 形态，用法：./manage.sh <形态> <动作>）" >&2
     usage >&2
     exit 1
     ;;

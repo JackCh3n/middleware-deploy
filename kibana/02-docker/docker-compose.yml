@@ -1,5 +1,5 @@
 # =============================================================================
-# Kibana 9.6.0 单机 Docker 部署（Compose V2，仅 Docker 形态）
+# Kibana 9.6.0 单机 Docker 部署（Compose V2，Docker 形态；裸机单机见 01-standalone/）
 #
 # 镜像：docker.elastic.co/kibana/kibana:9.6.0（固定 tag，禁止 latest）
 #   - 官方镜像 Entrypoint=/bin/tini --，Cmd=/usr/local/bin/kibana-docker，User=1000，
