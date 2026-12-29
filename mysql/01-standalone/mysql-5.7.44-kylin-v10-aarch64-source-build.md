@@ -12,8 +12,8 @@
 
 - **GitHub Actions**：`.github/workflows/mysql-5.7.44-aarch64.yml`
   - push `main`（本文档、构建脚本或 workflow 变更）自动在 `ubuntu-24.04-arm` 上构建并上传 Actions 制品（名称 `mysql-5.7.44-linux-aarch64`）；
-  - Actions 页面选择 **MySQL 5.7.44 aarch64 Binaries → Run workflow** 可手动构建，默认创建/更新 Release **`mysql-5.7.44-aarch64`** 并上传附件（固定下载地址，首次需手动触发一次）。
-- **CNB**：`.cnb.yml` 的 `mysql-5-7-44-aarch64-binaries` 流水线（`cnb:arch:arm64:v8` 节点 + `almalinux:8.10` 容器，`ifModify` 同上）自动构建，并上传为当前 **commit 附件**。
+  - Actions 页面选择 **MySQL 5.7.44 aarch64 Binaries → Run workflow** 可手动构建，默认创建/更新 Release **`mysql-5.7.44-aarch64`** 并上传附件；该 Release 已发布，可直接用下方固定地址下载。
+- **CNB**：`.cnb.yml` 的 `mysql-5-7-44-aarch64-binaries` 流水线（`cnb:arch:arm64:v8` 节点 + `almalinux:8.10` 容器，`ifModify` 同上）自动构建，并上传为当前 **commit 附件**；国内节点构建前会自动将 AlmaLinux 8 仓库切换为阿里云镜像源以加速依赖安装。
 - **构建环境**：CI 在 `almalinux:8.10` aarch64 容器（glibc 2.28 / OpenSSL 1.1.1 / GCC 8.5，与银河麒麟 V10 aarch64 的 glibc 2.28 / OpenSSL 1.1.1 / GCC 7.3 同代 ABI）中，使用与本文相同的源码包（MD5 校验）和 CMake 参数（`/data/mysql/5.7.44/mysql`、`/data/mysql/5.7.44/data`、`WITH_SSL=system`、`WITH_MYSQLX=OFF` 等）构建，并预先为 `sql/mysqld.cc` 补充 `#include <sys/prctl.h>`；构建后自动执行「初始化 → 启动 → 建库建表读写 → 关闭」冒烟测试。若需在 Kylin V10 本机逐项复现本文环境，仍按第 3~7 节操作。
 - **产物**：
 

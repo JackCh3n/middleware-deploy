@@ -110,6 +110,17 @@ main:
           # 单位毫秒；默认 Job 超时为 2 小时，源码编译 + 打包适当放宽到 3 小时
           timeout: 10800000
           script: |
+            # CNB arm64 节点访问海外 repo.almalinux.org 很慢（106MB 依赖可能耗时近 1 小时），
+            # 构建前将 AlmaLinux 8 仓库切换到阿里云国内镜像源
+            for repo_file in /etc/yum.repos.d/almalinux*.repo; do
+              [ -f "${repo_file}" ] || continue
+              sed -i -E \
+                -e 's|^[[:space:]]*mirrorlist=|#mirrorlist=|' \
+                -e 's|^#[[:space:]]*baseurl=https?://repo\.almalinux\.org/almalinux/|baseurl=https://mirrors.aliyun.com/almalinux/|' \
+                -e 's|^baseurl=https?://repo\.almalinux\.org/almalinux/|baseurl=https://mirrors.aliyun.com/almalinux/|' \
+                "${repo_file}"
+            done
+            grep -H '^baseurl=' /etc/yum.repos.d/almalinux*.repo 2>/dev/null | head -n 3 || true
             bash scripts/build-mysql-5.7.44-aarch64.sh
         - name: 上传 commit 附件
           image: cnbcool/attachments:latest

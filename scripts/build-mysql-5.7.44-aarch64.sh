@@ -190,7 +190,9 @@ if [ -n "${MYSQL_BOOST_TARBALL}" ]; then
   cp -f "${MYSQL_BOOST_TARBALL}" "${SRC_ARCHIVE}"
 else
   info "下载源码包：${MYSQL_BOOST_URL}"
-  curl -fSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 900 \
+  # CNB 等国内节点直连海外源可能很慢：放宽总超时，并在持续低速 2 分钟时中断重试
+  curl -fSL --retry 3 --retry-delay 5 --connect-timeout 15 --max-time 3600 \
+    --speed-limit 1024 --speed-time 120 \
     -o "${SRC_ARCHIVE}" "${MYSQL_BOOST_URL}" \
     || die "源码包下载失败：${MYSQL_BOOST_URL}（可设置 MYSQL_BOOST_TARBALL 使用本地包）"
 fi
