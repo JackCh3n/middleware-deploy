@@ -29,7 +29,14 @@ if [ "${1:-}" = "cluster-binary" ]; then
   shift
   exec bash "${ROOT_DIR}/04-cluster-binary/manage-local.sh" ${1+"$@"}
 fi
-SINGLE_DIR="${ROOT_DIR}/01-standalone"
+# 兼容两种放置方式：仓库目录（manage.sh 与 01-standalone/ 同级）或平铺目录（所有脚本与 manage.sh 放在同一目录）
+if [ -d "${ROOT_DIR}/01-standalone" ]; then
+  SINGLE_DIR="${ROOT_DIR}/01-standalone"
+elif [ -f "${ROOT_DIR}/install-elasticsearch.sh" ] || [ -f "${ROOT_DIR}/security-mode.sh" ]; then
+  SINGLE_DIR="${ROOT_DIR}"
+else
+  SINGLE_DIR="${ROOT_DIR}/01-standalone"
+fi
 DOCKER_DIR="${ROOT_DIR}/02-docker"
 CLUSTER_DIR="${ROOT_DIR}/03-cluster"
 DOCKER_COMPOSE_FILE="${DOCKER_DIR}/docker-compose.yml"

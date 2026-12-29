@@ -70,7 +70,9 @@ sudo ES_SECURITY_MODE=insecure bash install-elasticsearch.sh
 
 安装脚本可重复执行：已安装场景会先停旧服务、替换 `/opt/elasticsearch`、重新复制包内 config 并按模板重新生成配置/堆参数、保留数据目录与已有 TLS 证书；secure 模式下若已有 `/etc/elasticsearch/credentials.env` 且未通过环境变量指定新密码，则沿用既有密码（证书与凭据均保留），然后重启并重新验证。
 
-> 说明：默认 secure 安装后，Kibana 裸机方案连接 ES 时需要同时配置 HTTPS 地址、`kibana_system` 凭据与 CA 证书（见第 9 节）；旧文档/演练脚本若假定 `http://127.0.0.1:9200` 无认证，请显式使用 `ES_SECURITY_MODE=insecure` 或在安装后切换。
+> 说明：可以把本目录所有文件与 `elasticsearch/manage.sh` 平铺放到同一目录（例如 `/data/inspur/es/`）使用，`manage.sh` 会自动识别平铺目录并调用同目录的 `install-elasticsearch.sh` / `security-mode.sh`；也可直接执行 `sudo bash security-mode.sh status`。
+>
+> 说明：默认 secure 安装后，Kibana 裸机方案连接 ES 时需要同时配置 HTTPS 地址、`kibana_system` 凭据与 CA 证书（见第 10 节）；旧文档/演练脚本若假定 `http://127.0.0.1:9200` 无认证，请显式使用 `ES_SECURITY_MODE=insecure` 或在安装后切换。
 
 ## 2. 离线准备（无外网环境）
 
