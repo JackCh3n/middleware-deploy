@@ -34,9 +34,10 @@ middleware-deploy/
 ├── kafka/                     # Kafka 4.4.0 KRaft：裸机单机 / Docker 单机 / Docker 集群 / 裸机二进制集群
 ├── elasticsearch/             # Elasticsearch 9.6.0：裸机单机 / Docker 单机 / 3 节点集群(Docker) / 04-cluster-binary(裸机3节点)
 ├── kibana/                    # Kibana 9.6.0：裸机单机 / Docker 单机（依赖 ES 9.6.0）
-├── scripts/                   # CI 静态校验与发布制品构建脚本
+├── scripts/                   # CI 静态校验、发布制品与 MinIO 多架构二进制构建脚本
 ├── .github/workflows/ci.yml   # GitHub Actions：校验 / 打 tag / Release / 镜像
-├── .cnb.yml                   # CNB 流水线：校验 / 版本发布 / 镜像
+├── .github/workflows/minio-binaries.yml  # GitHub Actions：MinIO/mc 多架构二进制构建与 Release 附件
+├── .cnb.yml                   # CNB 流水线：校验 / 版本发布 / 镜像 / MinIO 二进制附件
 └── Dockerfile                 # 工具箱镜像（封装全部脚本与文档）
 ```
 
@@ -196,8 +197,9 @@ cd kibana && ./manage.sh docker deploy           # Docker Kibana 9.6（先启动
 | PR / 非 main 推送 | 仅执行静态校验：`bash scripts/ci-validate.sh`（SemVer、CHANGELOG 条目、`bash -n`、LF 换行、`manage.sh help`、YAML 解析） |
 | push main 且 `vX.Y.Z` tag 已存在 | 仅静态校验，不重复发布 |
 | push main 且 VERSION 为新版本（tag 不存在） | 自动打 tag `vX.Y.Z`、创建 GitHub Release（`middleware-deploy-vX.Y.Z.tar.gz` + `.sha256` + Release Notes），并构建推送镜像三个 tag：`sha-<7位>`、`latest`、`<semver>` |
+| push main 且 `minio/**` / MinIO 构建脚本变更，或手动触发 MinIO Binaries | 从固定源码 tag 构建 `minio` + `mc` 的 `linux-amd64` / `linux-arm64` 压缩包与 `SHA256SUMS`；GitHub 上传 Actions 制品（手动触发默认发布 Release `minio-<MinIO版本>`），CNB 上传为 commit 附件 |
 
-- 流水线：GitHub Actions 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，CNB 见 [`.cnb.yml`](.cnb.yml)；两侧读取同一 `VERSION` 并按相同逻辑出镜像。
+- 流水线：GitHub Actions 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 与 [`.github/workflows/minio-binaries.yml`](.github/workflows/minio-binaries.yml)，CNB 见 [`.cnb.yml`](.cnb.yml)；两侧读取同一 `VERSION` 并按相同逻辑出镜像，并共用 [`scripts/build-minio-binaries.sh`](scripts/build-minio-binaries.sh) 构建 MinIO 二进制。
 - 镜像：`ghcr.io/jackch3n/middleware-deploy`（GitHub）与 CNB 制品库镜像（`${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}`），内容为封装全部脚本与文档的运维工具箱（见 [`Dockerfile`](Dockerfile)）。
 - 发布流程：更新 `VERSION` 与 `CHANGELOG.md` → 提交 → 推送 `main` 到两个远程 → CI 自动完成 tag / Release / 镜像；版本号未变化时仅校验。
 

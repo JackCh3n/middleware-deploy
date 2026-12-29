@@ -55,6 +55,7 @@
    MINIO_CLUSTER_NODES="minio1=192.168.10.31,minio2=192.168.10.32,minio3=192.168.10.33,minio4=192.168.10.34"
    ```
 5. 离线二进制准备（任选其一）：
+   - **CI 构建产物（推荐）**：GitHub Actions `.github/workflows/minio-binaries.yml`（手动触发会发布到 Release `minio-RELEASE.2025-10-15T17-29-55Z`）或 CNB `minio-binaries` 流水线的 commit 附件，下载 `minio-RELEASE.2025-10-15T17-29-55Z-linux-amd64.tar.gz` / `...-linux-arm64.tar.gz` 与 `SHA256SUMS`，校验后解压并将 `minio`/`mc` 放到各节点 `/usr/local/src/minio`、`/usr/local/src/mc`；
    - `MINIO_BIN=/path/to/minio` 显式指定；或放到 `/usr/local/src/minio`、脚本同目录 `minio`、`/root/minio`；脚本按 `uname -m` 自动识别 `amd64` / `arm64`，二进制需与节点架构匹配；
    - 可选同时准备 `mc`（`MC_BIN=...` 或 `/usr/local/src/mc`、脚本同目录 `mc`），供 `verify.sh` 做 `mc admin info` 与 S3 读写；
    - 若本机有 Go 1.24.8+ 且无本地二进制，脚本可尝试从固定 tag 源码构建（来源：`RELEASE.2025-10-15T17-29-55Z`，commit `9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a`；按本机架构使用 `GOARCH=amd64` 或 `arm64`）；

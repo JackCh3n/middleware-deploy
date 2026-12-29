@@ -19,33 +19,60 @@ MinIO 社区版已改为 **Source-Only 分发**（`dl.min.io` 返回 410，官�
 - x86_64：`https://dl.min.io/server/minio/release/linux-amd64/archive/minio.RELEASE.2025-10-15T17-29-55Z`
 - ARM64：`https://dl.min.io/server/minio/release/linux-arm64/archive/minio.RELEASE.2025-10-15T17-29-55Z`
 
-### 离线准备二进制示例（在联网机器交叉编译）
+### CI 构建二进制（推荐，免本地 Go）
+
+仓库已提供共享脚本 `scripts/build-minio-binaries.sh` 与 CI 流水线，可直接下载 CI 构建好的静态二进制（`CGO_ENABLED=0`，兼容 CentOS 7）：
+
+- **GitHub Actions**：`.github/workflows/minio-binaries.yml`，push `main`（`minio/**`、构建脚本或 workflow 变更）自动构建并上传 Actions 制品；手动执行 **MinIO Binaries → Run workflow** 默认创建/更新 Release `minio-RELEASE.2025-10-15T17-29-55Z` 并上传附件；
+- **CNB**：`.cnb.yml` 的 `minio-binaries` 流水线（`golang:1.24.8`）自动构建并上传为当前 commit 附件；
+- 产物：`minio-RELEASE.2025-10-15T17-29-55Z-linux-amd64.tar.gz`、`minio-RELEASE.2025-10-15T17-29-55Z-linux-arm64.tar.gz`、`SHA256SUMS`。
+
+下载后校验并放置到脚本默认识别路径：
 
 ```bash
-# 需要 Go 1.24.8 与 MinIO 源码 tag RELEASE.2025-10-15T17-29-55Z（commit 9e49d5e7a648...）
+sha256sum -c SHA256SUMS
+tar -xzf minio-RELEASE.2025-10-15T17-29-55Z-linux-amd64.tar.gz   # ARM64 改 linux-arm64
+sudo install -m 0755 minio-RELEASE.2025-10-15T17-29-55Z-linux-amd64/minio /usr/local/src/minio
+sudo install -m 0755 minio-RELEASE.2025-10-15T17-29-55Z-linux-amd64/mc    /usr/local/src/mc
+sudo bash install-minio.sh
+```
+
+### 手工交叉编译（本地无 CI 时）
+
+```bash
+# 需要 Go 1.24.8。MinIO 源码 tag RELEASE.2025-10-15T17-29-55Z
+# commit 9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a
 tar -xzf minio-RELEASE.2025-10-15T17-29-55Z.tar.gz -C minio-src --strip-components=1
-cd minio-src
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-  go build -tags kqueue -trimpath \
-  -ldflags "-s -w \
-    -X github.com/minio/minio/cmd.Version=RELEASE.2025-10-15T17-29-55Z \
-    -X github.com/minio/minio/cmd.ReleaseTag=RELEASE.2025-10-15T17-29-55Z \
-    -X github.com/minio/minio/cmd.CommitID=b63f0dca577417d8f0f17359e7b38a3d3183acdc" \
-  -o minio-linux-amd64 .
+(
+  cd minio-src
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local \
+    go build -tags kqueue -trimpath \
+    -ldflags "-s -w \
+      -X github.com/minio/minio/cmd.Version=RELEASE.2025-10-15T17-29-55Z \
+      -X github.com/minio/minio/cmd.ReleaseTag=RELEASE.2025-10-15T17-29-55Z \
+      -X github.com/minio/minio/cmd.CommitID=9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a \
+      -X github.com/minio/minio/cmd.ShortCommitID=9e49d5e7a648 \
+      -X github.com/minio/minio/cmd.CopyrightYear=2025" \
+    -o ../minio-linux-amd64 .
+)
+# ARM64：同一源码改为 GOARCH=arm64、输出名改为 minio-linux-arm64 即可
 
-# 可选 mc 客户端（tag RELEASE.2025-08-13T08-35-41Z）
-# CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags kqueue -trimpath -o mc-linux-amd64 .
-
-# ARM64（aarch64）交叉编译：同一源码 tag，将 GOARCH=amd64 改为 arm64、输出名改为
-# minio-linux-arm64 / mc-linux-arm64 即可（ldflags 不变）：
-# CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-#   go build -tags kqueue -trimpath \
-#   -ldflags "-s -w \
-#     -X github.com/minio/minio/cmd.Version=RELEASE.2025-10-15T17-29-55Z \
-#     -X github.com/minio/minio/cmd.ReleaseTag=RELEASE.2025-10-15T17-29-55Z \
-#     -X github.com/minio/minio/cmd.CommitID=b63f0dca577417d8f0f17359e7b38a3d3183acdc" \
-#   -o minio-linux-arm64 .
-# CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags kqueue -trimpath -o mc-linux-arm64 .
+# 可选 mc 客户端：tag RELEASE.2025-08-13T08-35-41Z
+# commit 7394ce0dd2a80935aded936b09fa12cbb3cb8096
+tar -xzf mc-RELEASE.2025-08-13T08-35-41Z.tar.gz -C mc-src --strip-components=1
+(
+  cd mc-src
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local \
+    go build -tags kqueue -trimpath \
+    -ldflags "-s -w \
+      -X github.com/minio/mc/cmd.Version=RELEASE.2025-08-13T08-35-41Z \
+      -X github.com/minio/mc/cmd.ReleaseTag=RELEASE.2025-08-13T08-35-41Z \
+      -X github.com/minio/mc/cmd.CommitID=7394ce0dd2a80935aded936b09fa12cbb3cb8096 \
+      -X github.com/minio/mc/cmd.ShortCommitID=7394ce0dd2a8 \
+      -X github.com/minio/mc/cmd.CopyrightYear=2025" \
+    -o ../mc-linux-amd64 .
+)
+# ARM64：同一源码改为 GOARCH=arm64、输出名改为 mc-linux-arm64 即可
 ```
 
 将对应架构的 `minio-linux-amd64` / `minio-linux-arm64` 与 `mc-linux-amd64` / `mc-linux-arm64` 上传到目标机 `/usr/local/src/minio`、`/usr/local/src/mc`（x86_64 用 amd64，ARM64 用 arm64）并 `chmod +x`，

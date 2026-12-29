@@ -59,7 +59,35 @@ minio/
 
 ## 3. 快速开始
 
-### 3.1 Docker 镜像准备（社区版无官方镜像）
+### 3.1 CI 自动构建多架构二进制（推荐）
+
+仓库提供共享构建脚本 [`scripts/build-minio-binaries.sh`](../scripts/build-minio-binaries.sh) 以及 GitHub Actions / CNB 两条流水线，无需在本地或目标机安装 Go 即可获得与架构匹配的二进制：
+
+- **GitHub Actions**：`.github/workflows/minio-binaries.yml`
+  - push `main` 且 `minio/**`、构建脚本或 workflow 变更时自动构建，并上传 Actions 制品；
+  - Actions 页面选择 **MinIO Binaries → Run workflow** 可手动构建，默认同时创建/更新 Release `minio-RELEASE.2025-10-15T17-29-55Z` 并上传附件（首次需先手动触发一次，或直接下载 Actions 制品）。
+- **CNB**：`.cnb.yml` 中的 `minio-binaries` 流水线（`golang:1.24.8` 环境，`ifModify` 同上）自动构建，并将产物作为当前 **commit 附件** 上传（构建记录/附件页下载）。
+
+产物（两架构各一份压缩包 + 校验文件）：
+
+```text
+minio-RELEASE.2025-10-15T17-29-55Z-linux-amd64.tar.gz
+minio-RELEASE.2025-10-15T17-29-55Z-linux-arm64.tar.gz
+SHA256SUMS
+```
+
+每个压缩包解压目录 `minio-RELEASE.2025-10-15T17-29-55Z-linux-<arch>/` 内含 `minio`、`mc`、`LICENSE-minio`、`LICENSE-mc`、`BUILD-INFO.txt`；二进制为 `CGO_ENABLED=0` 静态编译（兼容 CentOS 7 老内核）。离线部署前在联网机下载并校验：
+
+```bash
+sha256sum -c SHA256SUMS
+tar -xzf minio-RELEASE.2025-10-15T17-29-55Z-linux-amd64.tar.gz   # ARM64 改 linux-arm64
+sudo install -m 0755 minio-RELEASE.2025-10-15T17-29-55Z-linux-amd64/minio /usr/local/src/minio
+sudo install -m 0755 minio-RELEASE.2025-10-15T17-29-55Z-linux-amd64/mc    /usr/local/src/mc
+```
+
+> 本地也可直接运行 `bash scripts/build-minio-binaries.sh`（要求 Go >= 1.24.8，默认同时构建 `amd64 arm64`；`ARCHES=amd64` 可只构建单架构，`MINIO_GOPROXY` 可覆盖模块代理）。
+
+### 3.2 Docker 镜像准备（社区版无官方镜像）
 
 联网机器构建固定源码 tag 镜像：
 
@@ -79,10 +107,10 @@ docker images | grep 'minio/minio'        # 应存在 RELEASE.2025-10-15T17-29-5
 > 构建需要网络（GitHub codeload 源码 + Go 模块代理 + 基础镜像）；国内可覆盖 `GO_IMAGE` / `RUNTIME_IMAGE` /
 > `GOPROXY`（详见 `02-docker/README.md`）。离线测试环境可参考测试报告中的离线构建方式。
 
-### 3.2 一键部署
+### 3.3 一键部署
 
 ```bash
-# 裸机单机（需 root；离线环境先准备二进制，见 01-standalone/README.md）
+# 裸机单机（需 root；离线环境先按 3.1 准备 minio/mc 二进制，见 01-standalone/README.md）
 sudo bash minio/01-standalone/install-minio.sh
 
 # Docker 单机（先修改 docker-compose.yml 中 MINIO_ROOT_PASSWORD）

@@ -12,6 +12,8 @@
 - `02-docker/build-image.sh`：封装 `docker build`，支持换基础镜像/Go 代理/内网源码镜像与 `SAVE_FILE` 导出。
 
 > 源码构建时 MinIO 依赖 `github.com/minio/console@v1.7.7-0.20250905210349-2017f33b26e1`（其 GitHub 仓库已 404，但 Go 模块代理仍缓存有该版本，构建时会拉取并校验 `go.sum`）。Java/Go 模块代理不可达时需换 `GOPROXY` 或使用内网镜像。
+>
+> 裸机二进制（`minio`/`mc`）不需要本机编译：GitHub Actions `.github/workflows/minio-binaries.yml` 与 CNB `minio-binaries` 流水线会自动构建 linux-amd64/linux-arm64 压缩包，下载方法见 [`../01-standalone/README.md`](../01-standalone/README.md)「CI 构建二进制」。Docker 镜像仍建议使用本目录 Dockerfile 多阶段构建（或由本仓库 CI 的制品/离线包分发）。
 
 ## 2. 联网机器构建
 
