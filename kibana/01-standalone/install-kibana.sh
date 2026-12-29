@@ -327,11 +327,11 @@ case "${ES_CHECK_CODE}" in
     elif [ "${KIBANA_ES_CA_CERT}" = "" ] && printf '%s' "${ES_PROBE_BASE}" | grep -Eq '^https://'; then
       error "Elasticsearch 返回 HTTP ${ES_CHECK_CODE}（${ES_PROBE_BASE}/）：请设置 KIBANA_ES_USERNAME/KIBANA_ES_PASSWORD（如 kibana_system）与 KIBANA_ES_CA_CERT（ES CA 证书）"
     else
-      error "Elasticsearch 要求认证（HTTP ${ES_CHECK_CODE}）：${ES_PROBE_BASE}/；请设置 KIBANA_ES_USERNAME（如 kibana_system）与 KIBANA_ES_PASSWORD，HTTPS 场景同时设置 KIBANA_ES_CA_CERT"
+      error "Elasticsearch 要求认证（HTTP ${ES_CHECK_CODE}）：${ES_PROBE_BASE}/；请设置 KIBANA_ES_USERNAME（如 kibana_system）与 KIBANA_ES_PASSWORD，HTTPS 场景同时设置 KIBANA_ES_CA_CERT。若连接默认 secure 的 elasticsearch/01-standalone：kibana_system 密码见 /etc/elasticsearch/credentials.env，CA 证书为 /etc/elasticsearch/certs/ca.crt（可传入 KIBANA_ES_HOSTS=https://127.0.0.1:9200）"
     fi
     ;;
   *)
-    error "无法访问 Elasticsearch（HTTP ${ES_CHECK_CODE:-连接失败}）：${ES_PROBE_BASE}/。请先启动 Elasticsearch ${KIBANA_VER}（裸机单机：elasticsearch/01-standalone/install-elasticsearch.sh；Docker 单机：elasticsearch/02-docker 或 ./manage.sh docker deploy），或通过 KIBANA_ES_HOSTS 指定可达地址"
+    error "无法访问 Elasticsearch（HTTP ${ES_CHECK_CODE:-连接失败}）：${ES_PROBE_BASE}/。请先启动 Elasticsearch ${KIBANA_VER}（裸机单机：elasticsearch/01-standalone/install-elasticsearch.sh；Docker 单机：elasticsearch/02-docker 或 ./manage.sh docker deploy），或通过 KIBANA_ES_HOSTS 指定可达地址；若为默认 secure 裸机 ES（HTTPS），请同时设置 KIBANA_ES_USERNAME=kibana_system、KIBANA_ES_PASSWORD（见 /etc/elasticsearch/credentials.env）与 KIBANA_ES_CA_CERT=/etc/elasticsearch/certs/ca.crt"
     ;;
 esac
 

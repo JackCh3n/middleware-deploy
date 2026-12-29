@@ -23,7 +23,7 @@
 | mw-mqtt-bin1~3 | 192.168.10.51~53（可复用 node1~3） | EMQX 裸机二进制 3 节点静态集群（1883/8083/18083/4370） |
 | mw-mysql-bin1~3 | 192.168.10.61~63（可复用 node1~3） | MySQL 裸机二进制一主二从 GTID（3306；第 1 台 master，后两台 slave） |
 | mw-memcached-bin1~3 | 192.168.10.71~73（可复用 node1~3） | Memcached + nutcracker 裸机 3 节点分片（11211/22121/22222） |
-| mw-kibana | 192.168.10.16（可复用 node6；与 ES 同机或独立） | Kibana 9.6 裸机单机或 Docker 单机（5601；裸机默认访问 ES `127.0.0.1:9200`，Docker 通过 `es-net` 访问 `elasticsearch:9200`） |
+| mw-kibana | 192.168.10.16（可复用 node6；与 ES 同机或独立） | Kibana 9.6 裸机单机或 Docker 单机（5601；裸机连接默认 secure 裸机 ES 需 HTTPS+kibana_system+CA，连接 insecure/Docker ES 用 HTTP；Docker 通过 `es-net` 访问 `elasticsearch:9200`） |
 | （VIP） | 192.168.10.100 | Nginx 高可用浮动 IP（Keepalived），也可给 twemproxy 双代理复用 |
 
 ## 二、各方案机器需求（最低配置）
@@ -50,13 +50,13 @@
 | Memcached 裸机二进制 3 节点分片（04） | 3 台 | 每台 systemd 托管 memcached（11211）+ nutcracker（22121/22222）；三台配置一致，任意一台 `verify.sh` |
 | MinIO 裸机二进制 4 节点集群（04） | 4 台 | 四台分别执行 `install-minio-node.sh`（EC:2，4 drives）；四节点 root 账号/密码一致、时间同步 |
 | Elasticsearch 裸机二进制 3 节点集群（04） | 3 台 | 三台分别执行 `install-es-node.sh`（tarball 自带 JDK）；每台 9200/9300，`vm.max_map_count=262144` |
-| Kibana 裸机单机 / Docker 单机 | 1 台 | 裸机：`kibana/01-standalone/install-kibana.sh`（官方 tarball 自带 Node.js，需 ES 9.6.0 可达，默认 `http://127.0.0.1:9200`，可用 `KIBANA_ES_HOSTS` 指向 ES 集群，5601 仅运维网段）；Docker：依赖 ES 单机 Docker 的 `es-net` 与 `elasticsearch` 容器 |
+| Kibana 裸机单机 / Docker 单机 | 1 台 | 裸机：`kibana/01-standalone/install-kibana.sh`（官方 tarball 自带 Node.js，需 ES 9.6.0 可达；连接默认 secure 的裸机 ES 需 `KIBANA_ES_HOSTS=https://...`、`KIBANA_ES_USERNAME=kibana_system`、`KIBANA_ES_PASSWORD` 与 `KIBANA_ES_CA_CERT`；5601 仅运维网段）；Docker：依赖 ES 单机 Docker 的 `es-net` 与 `elasticsearch` 容器 |
 
 ## 三、部署顺序建议
 
 1. 全部机器执行系统基线（时区/NTP/关闭 swap 按需/ulimit 65535/防火墙基线）。
 2. Docker 相关方案先跑 `common/install-docker.sh`。
-3. 按业务优先级逐个中间件落地：先「单机跑通 → 数据/配置迁移 → 再切集群形态」；Kibana 裸机单机需先启动可达的 Elasticsearch 9.6.0（默认本机 `127.0.0.1:9200`，或通过 `KIBANA_ES_HOSTS` 指定集群）；Kibana Docker 单机依赖 ES 单机 Docker 的 `es-net`，需先启动 `elasticsearch/02-docker`（或使用同一 `es-net` 网络的 ES）。
+3. 按业务优先级逐个中间件落地：先「单机跑通 → 数据/配置迁移 → 再切集群形态」；Kibana 裸机单机需先启动可达的 Elasticsearch 9.6.0（`elasticsearch/01-standalone` 默认 secure：HTTPS + 强口令，Kibana 需配置 `kibana_system` 凭据与 CA；若 ES 为 `ES_SECURITY_MODE=insecure` 或 Docker 演练 ES，可用 HTTP 无认证）；Kibana Docker 单机依赖 ES 单机 Docker 的 `es-net`，需先启动 `elasticsearch/02-docker`（或使用同一 `es-net` 网络的 ES）。
 4. 高可用方案（哨兵/Cluster/Keepalived/主从/DG）上线后立即做一次故障演练，确认切换时间符合 RTO。
 5. 裸机二进制集群先统一三台（MinIO 四台）的节点列表、密码/Cookie/cluster id，再逐台执行安装脚本；全部完成后在任意一台执行集群验证（Redis `create-cluster.sh`、MySQL `setup-replication.sh`、其余直接 `verify.sh`）。
 

@@ -1,6 +1,6 @@
 # Kibana 9.6.0 裸机单机形态（01-standalone）
 
-本目录提供 Kibana 9.6.0 在 Linux 裸机上的单机部署脚本：使用官方 tarball（**自带 Node.js，无需系统 Node/Java**），以 systemd 服务 `kibana` 托管，默认监听 `0.0.0.0:5601`，通过 `http://127.0.0.1:9200` 连接同机 Elasticsearch 9.6.0（可用 `KIBANA_ES_HOSTS` 指向其它 ES 单机或集群）。内网演练默认对接关闭 security 的 ES，仅适用于隔离内网或测试环境。
+本目录提供 Kibana 9.6.0 在 Linux 裸机上的单机部署脚本：使用官方 tarball（**自带 Node.js，无需系统 Node/Java**），以 systemd 服务 `kibana` 托管，默认监听 `0.0.0.0:5601`。**注意 `elasticsearch/01-standalone` 自本版本起默认 secure（HTTPS TLS + 强口令）**：连接该 ES 时需配置 `KIBANA_ES_HOSTS=https://127.0.0.1:9200`、`KIBANA_ES_USERNAME=kibana_system`、`KIBANA_ES_PASSWORD`（见 `/etc/elasticsearch/credentials.env`）与 `KIBANA_ES_CA_CERT=/etc/elasticsearch/certs/ca.crt`；只有 ES 显式使用 `ES_SECURITY_MODE=insecure`（或连接关闭 security 的 Docker ES）时才使用 `http://127.0.0.1:9200` 无认证连接。
 
 ## 1. 版本、安装包与事实
 
@@ -35,7 +35,7 @@
 
 ## 3. 部署前准备
 
-1. **先部署可访问的 Elasticsearch 9.6.0**：裸机单机可执行 `elasticsearch/01-standalone/install-elasticsearch.sh`（默认监听 `0.0.0.0:9200` 且关闭 security）；也可连接已有 ES 单机/集群（`KIBANA_ES_HOSTS` 指向可达地址）。
+1. **先部署可访问的 Elasticsearch 9.6.0**：裸机单机可执行 `elasticsearch/01-standalone/install-elasticsearch.sh`（默认 secure：HTTPS `https://0.0.0.0:9200` + 强口令）；也可连接已有 ES 单机/集群（`KIBANA_ES_HOSTS` 指向可达地址）。连接默认 secure 的裸机 ES 时，按下方示例传入 `kibana_system` 密码与 CA 证书；只有当 ES 显式 `ES_SECURITY_MODE=insecure` 或连接关闭 security 的 Docker ES 时才使用无认证 HTTP；
 2. 准备 Linux 机器（systemd），root 或 sudo 权限；
 3. 放通防火墙：本机/运维网段访问 Kibana `5601/tcp`；Kibana 到 ES `9200/tcp`（HTTPS 则为 443/自定义端口）需可达；**`5601` 仅建议对运维网段开放，禁止暴露公网**；
 4. 将本目录放到目标机器；离线环境提前准备对应架构的 tarball（见第 5 节）；
@@ -58,16 +58,22 @@ sudo KIBANA_ES_HOSTS="http://192.168.10.11:9200,http://192.168.10.12:9200,http:/
      bash install-kibana.sh
 ```
 
-连接开启 security 的 ES（HTTPS + `kibana_system` 用户）示例（凭据请通过受控环境注入，不要提交到仓库）：
+连接默认 secure 的裸机 ES 9.6.0（HTTPS + `kibana_system` 用户；密码在 `/etc/elasticsearch/credentials.env`，CA 证书在 `/etc/elasticsearch/certs/ca.crt`；凭据请通过受控环境注入，不要提交到仓库）：
 
 ```bash
+# 查看/读取 ES 凭据（需 root；不要泄露到仓库或不可信日志）
+sudo cat /etc/elasticsearch/credentials.env
+ES_KIBANA_PASS="$(sudo sed -n "s/^ES_KIBANA_SYSTEM_PASSWORD='//;s/'$//p" /etc/elasticsearch/credentials.env)"
+
 sudo KIBANA_ES_HOSTS="https://127.0.0.1:9200" \
-     KIBANA_ES_USERNAME="kibana_system" KIBANA_ES_PASSWORD="<强密码>" \
-     KIBANA_ES_CA_CERT="/path/to/es-ca.pem" \
+     KIBANA_ES_USERNAME="kibana_system" KIBANA_ES_PASSWORD="$ES_KIBANA_PASS" \
+     KIBANA_ES_CA_CERT="/etc/elasticsearch/certs/ca.crt" \
      KIBANA_SECURITY_ENCRYPTION_KEY="<至少32字符随机密钥>" \
      KIBANA_ENCRYPTED_SAVED_OBJECTS_ENCRYPTION_KEY="<至少32字符随机密钥>" \
      bash install-kibana.sh
 ```
+
+> 如果 ES 显式使用 `ES_SECURITY_MODE=insecure`（无认证、明文 HTTP），则使用 `KIBANA_ES_HOSTS="http://127.0.0.1:9200"`，不传用户名/密码/CA 即可。
 
 脚本执行流程：
 
@@ -236,7 +242,7 @@ journalctl -u kibana -n 100 --no-pager
 
 ## 10. 安全与注意事项（红线）
 
-- **演练默认无认证**：默认对接 `xpack.security.enabled=false` 的 ES，Kibana 侧免认证即可访问 Web/API；**仅限隔离内网/测试环境演练**；
+- **ES 安全模式与默认连接**：`elasticsearch/01-standalone` 默认 secure（HTTPS TLS + 强口令），Kibana 必须通过 `KIBANA_ES_HOSTS=https://...`、`KIBANA_ES_USERNAME=kibana_system`、`KIBANA_ES_PASSWORD`（见 `/etc/elasticsearch/credentials.env`）与 `KIBANA_ES_CA_CERT=/etc/elasticsearch/certs/ca.crt` 连接；若 ES 显式 `ES_SECURITY_MODE=insecure` 或连接关闭 security 的 Docker ES，则可使用 `http://` 无认证连接（仅隔离内网/测试环境）；
 - **生产必须开启 ES security + TLS + 强口令**：
   - ES 启用 `xpack.security.enabled: true`、HTTP TLS、用户/角色（RBAC）；
   - Kibana 通过 `KIBANA_ES_HOSTS=https://...`、`KIBANA_ES_USERNAME` / `KIBANA_ES_PASSWORD`（使用 `kibana_system` 等最小权限内置用户）、`KIBANA_ES_CA_CERT` 配置连接；
@@ -249,7 +255,7 @@ journalctl -u kibana -n 100 --no-pager
 
 ## 11. 常见问题
 
-- **安装时提示无法访问 Elasticsearch**：先确认 ES 已启动且 `curl http://127.0.0.1:9200/` 返回 200；若 ES 在其它机器/端口，用 `KIBANA_ES_HOSTS` 指定；若返回 401/403，请设置 `KIBANA_ES_USERNAME`/`KIBANA_ES_PASSWORD`（及 HTTPS 的 `KIBANA_ES_CA_CERT`）；
+- **安装时提示无法访问 Elasticsearch**：先确认 ES 已启动且根端点可访问；若连接默认 secure 的裸机 ES，请使用 `curl -fsS --cacert /etc/elasticsearch/certs/ca.crt -u "elastic:<密码>" https://127.0.0.1:9200/` 验证，并为 Kibana 设置 `KIBANA_ES_HOSTS=https://127.0.0.1:9200`、`KIBANA_ES_USERNAME=kibana_system`、`KIBANA_ES_PASSWORD`（来自 `/etc/elasticsearch/credentials.env`）及 `KIBANA_ES_CA_CERT=/etc/elasticsearch/certs/ca.crt`；若 ES 在其它机器/端口，用 `KIBANA_ES_HOSTS` 指定；若返回 401/403，请检查 Kibana 凭据（及 HTTPS 的 CA 证书）；
 - **安装提示“未内置 Kibana <版本> 的 SHA512”**：非 9.6.0 版本未内置官方校验值，设置 `KIBANA_SHA512=<128位hex>`（可从官方 `.sha512` 文件获取）或仅测试时可 `KIBANA_SKIP_CHECKSUM=1`；正式环境建议保持校验；
 - **等待 `/api/status` 超时**：查看 `journalctl -u kibana -n 100 --no-pager`；常见原因：ES 不可达/认证失败、端口 5601 被占用、内存不足（Kibana 常驻约数百 MB~1GB，建议至少 2GB 可用内存）、`/var/lib/kibana` 权限不是 `kibana:kibana`、`server.host` 配置为不可达地址；
 - **启动日志出现 `threatIntel` / `.elser-2-elasticsearch` / `entityAnalytics.migration` 等 ERROR/WARN**：在关闭 ES security/ML/推断端点的演练环境属已知后台噪声，不影响 `/api/status` overall available，可忽略或按需关闭相关功能（详见 [`../README.md`](../README.md) 第 12 节）；

@@ -53,8 +53,8 @@ middleware-deploy/
 | etcd | `etcd/01-standalone`（二进制 v3.7.5，systemd） | `etcd/02-docker`（`quay.io/coreos/etcd:v3.7.5`） | `etcd/03-cluster`（Docker 3 节点 Raft 静态集群）<br>`etcd/04-cluster-binary`（裸机二进制 3 节点 Raft 集群，每台 1 节点 systemd） | Raft 多数派自动选主，停 1 节点仍可读写 |
 | MinIO | `minio/01-standalone`（源码构建 `RELEASE.2025-10-15T17-29-55Z`） | `minio/02-docker`（固定 tag 源码构建镜像） | `minio/03-cluster`（Docker 单机 4 节点 Erasure Coding）<br>`minio/04-cluster-binary`（裸机 4 台分布式，EC:2） | EC:2，停 1 节点仍可读写；社区版已改为 source-only 分发；离线优先预置二进制 |
 | Kafka | `kafka/01-standalone`（4.4.0 KRaft + systemd，自动装 Temurin JDK 21） | `kafka/02-docker`（`apache/kafka:4.4.0`） | `kafka/03-cluster`（Docker 3 节点 KRaft combined 集群，宿主端口 9092/9094/9096）<br>`kafka/04-cluster-binary`（裸机二进制 3 节点 KRaft 集群，静态 voters，每台 1 节点 systemd） | Raft 控制器多数派（3 节点容忍 1 台故障），副本因子 3 / min.insync 2；无 ZooKeeper |
-| Elasticsearch | `elasticsearch/01-standalone`（9.6.0 tarball 自带 JDK + systemd） | `elasticsearch/02-docker`（`docker.elastic.co/elasticsearch/elasticsearch:9.6.0`，容器/主机名 `elasticsearch`，网络 `es-net`） | `elasticsearch/03-cluster`（Docker 单机 3 节点 es1~es3，HTTP 9200/9202/9204）<br>`elasticsearch/04-cluster-binary`（裸机 3 节点，每台 HTTP 9200/transport 9300） | 3 节点 master-eligible，3 主分片 1 副本可跨节点分布；默认关闭安全仅内网演练 |
-| Kibana | `kibana/01-standalone`（9.6.0 官方 tarball 自带 Node.js + systemd，默认连接 ES `127.0.0.1:9200`） | `kibana/02-docker`（`docker.elastic.co/kibana/kibana:9.6.0`，5601，外部网络 `es-net`） | — | 提供 Web 可视化与 `/api/status` 健康校验；裸机单机直连 ES（`KIBANA_ES_HOSTS` 可指向集群），Docker 依赖 ES 单机 Docker；无自身集群选主，可多实例前置负载均衡 |
+| Elasticsearch | `elasticsearch/01-standalone`（9.6.0 tarball 自带 JDK + systemd，**默认 secure：HTTP/transport TLS + 强口令**，支持 `ES_SECURITY_MODE=insecure` 显式关闭） | `elasticsearch/02-docker`（`docker.elastic.co/elasticsearch/elasticsearch:9.6.0`，容器/主机名 `elasticsearch`，网络 `es-net`） | `elasticsearch/03-cluster`（Docker 单机 3 节点 es1~es3，HTTP 9200/9202/9204）<br>`elasticsearch/04-cluster-binary`（裸机 3 节点，每台 HTTP 9200/transport 9300） | 3 节点 master-eligible，3 主分片 1 副本可跨节点分布；裸机单机默认安全，Docker/集群演练默认关闭安全仅内网 |
+| Kibana | `kibana/01-standalone`（9.6.0 官方 tarball 自带 Node.js + systemd；连接默认 secure ES 需 HTTPS+kibana_system+CA） | `kibana/02-docker`（`docker.elastic.co/kibana/kibana:9.6.0`，5601，外部网络 `es-net`） | — | 提供 Web 可视化与 `/api/status` 健康校验；裸机单机直连 ES（`KIBANA_ES_HOSTS` 可指向集群），Docker 依赖 ES 单机 Docker；无自身集群选主，可多实例前置负载均衡 |
 
 > 编号即建议的试用顺序：先单机跑通，再上 Docker，最后按容量/可用性需求选择集群方案。
 
@@ -154,7 +154,7 @@ cd kibana && ./manage.sh docker deploy           # Docker Kibana 9.6（先启动
 1. **密码必须修改**：所有脚本/编排文件中密码统一以 `ChangeMe_123`（MySQL 因 validate_password MEDIUM 策略使用 `ChangeMe_123!` / `ChangeMe_Repl_123!`；EMQX 另含 `EMQX_NODE_COOKIE`）占位并集中在文件顶部变量区，投产前逐一替换；多机集群要求各节点密码/密钥/Cookie 完全一致；建议入库前接入配置管理或密钥管理。
 2. **脚本规范**：bash 一律 `#!/usr/bin/env bash` + `set -euo pipefail`，中文注释，`[INFO]/[ERROR]` 进度输出，出错即停；CentOS 与 Ubuntu 双分支兼容。
 3. **容器规范**：Compose V2 写法（`docker compose`），固定镜像版本 tag，`restart: unless-stopped`，自定义 bridge 网络，固定 container_name，关键服务带 healthcheck。
-4. **防火墙原则**：只放行规划端口与来源网段（见 `docs/port-plan.md`）；Memcached/Redis 等无鉴权或弱鉴权服务严禁暴露公网；Kafka 默认 PLAINTEXT 无认证、EMQX 默认未启用客户端认证/ACL/TLS、ES/Kibana 默认关闭安全（`xpack.security.enabled: false`）仅用于内网/演练，生产必须启用 SASL/TLS/ACL、EMQX 认证/ACL/TLS 与 ES security/TLS/强口令并限制来源；MySQL 只能通过内网/白名单访问 3306 且必须修改 root/repl 默认密码。
+4. **防火墙与安全原则**：只放行规划端口与来源网段（见 `docs/port-plan.md`）；Memcached/Redis 等无鉴权或弱鉴权服务严禁暴露公网；Kafka 默认 PLAINTEXT 无认证、EMQX 默认未启用客户端认证/ACL/TLS；**Elasticsearch 裸机单机默认 secure（HTTP/transport TLS + 强口令），仅显式 `ES_SECURITY_MODE=insecure` 时关闭安全；Elasticsearch Docker/集群演练默认关闭 security，Kibana 默认对应演练无认证配置**，生产必须启用 SASL/TLS/ACL、EMQX 认证/ACL/TLS 与 ES security/TLS/强口令并限制来源；MySQL 只能通过内网/白名单访问 3306 且必须修改 root/repl 默认密码。
 5. **换行符**：脚本均为 LF。若曾在 Windows 上编辑过，执行前先 `sed -i 's/\r$//' 文件名` 或用 `dos2unix` 处理。
 6. **下载信息规范**：文档/脚本提供直接下载地址时，必须同时给出对应的官方下载页/发布页；上游提供 Linux ARM64（aarch64）包时，必须同时列出 x86_64 与 ARM64 两套包及校验值/架构说明；源码包架构无关的（如 Redis/Nginx/MinIO 源码）需明确说明 x86_64/ARM64 通用；上游未提供 ARM64 包的（如 Oracle 19c Linux 仅提供 x86_64）需明确标注。
 
@@ -177,6 +177,7 @@ cd kibana && ./manage.sh docker deploy           # Docker Kibana 9.6（先启动
 | 信创离线环境 | 📄 有专门指南 | Docker 静态安装、arm64 镜像离线导入、跨架构构建 twemproxy：见 `docs/arm-offline-deploy.md`；Redis 裸机二进制集群在 ARM64 源码编译自动使用 `MALLOC=libc` 规避 jemalloc 64KB 页问题 |
 | 新增裸机二进制集群 | 🔄 已通过静态校验 | Redis / MySQL / MinIO / EMQX / Memcached / Elasticsearch 的 `04-cluster-binary`（Redis 为 `05-cluster-binary`）脚本已通过 `bash scripts/ci-validate.sh`，待真机多节点实测后补充测试报告；部署前请先按各子目录 README 核对系统/离线包/端口与安全项 |
 | 新增 Kibana 裸机单机 | 🔄 已通过静态校验 | 新增 `kibana/01-standalone`（Kibana 9.6.0 官方 tarball + systemd，支持 x86_64/aarch64 离线包、SHA512 校验、ES 连通/health 校验与 `manage.sh single` 入口），待真机安装实测后补充测试报告 |
+| ES 裸机单机默认安全 | 🔄 已通过静态校验 | `elasticsearch/01-standalone` 默认 secure（自签 CA/证书 + HTTP/transport TLS + elastic/kibana_system 随机强口令）；支持 `ES_SECURITY_MODE=insecure` 与 `manage.sh single security secure\|insecure\|status` 切换，待真机复测后补充报告 |
 
 > 架构要点：本库 Docker 形态依赖的官方镜像（memcached/redis/nginx/mysql/emqx/ubuntu/kafka/elasticsearch/kibana）均有多架构变体，
 > 用 `docker pull --platform linux/arm64` 即可取得；`03-cluster` 的 twemproxy 需源码编译，

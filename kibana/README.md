@@ -2,7 +2,7 @@
 
 本目录提供 Kibana 9.6.0 在 Linux 上的两种落地形态：**裸机单机（01-standalone，systemd）**与 **Docker 单机（02-docker，Compose V2）**，以及统一运维入口 `manage.sh`。两种形态都依赖同版本的 Elasticsearch 9.6.0：
 
-- **裸机单机**：官方 tarball（自带 Node.js）+ systemd 服务 `kibana`，默认监听 `0.0.0.0:5601`，直连 `http://127.0.0.1:9200`（可用 `KIBANA_ES_HOSTS` 指向其它 ES 单机或集群）；
+- **裸机单机**：官方 tarball（自带 Node.js）+ systemd 服务 `kibana`，默认监听 `0.0.0.0:5601`。`elasticsearch/01-standalone` 默认 secure（HTTPS TLS + 强口令）：连接时需通过 `KIBANA_ES_HOSTS=https://127.0.0.1:9200`、`KIBANA_ES_USERNAME=kibana_system`、`KIBANA_ES_PASSWORD`（见 `/etc/elasticsearch/credentials.env`）与 `KIBANA_ES_CA_CERT=/etc/elasticsearch/certs/ca.crt` 配置；仅当 ES 显式 `ES_SECURITY_MODE=insecure` 或连接关闭 security 的 Docker ES 时才使用 `http://127.0.0.1:9200` 无认证连接；
 - **Docker 单机**：官方镜像 `docker.elastic.co/kibana/kibana:9.6.0`，复用 `elasticsearch/02-docker` 创建的外部网络 `es-net`，通过 `http://elasticsearch:9200` 访问 ES。
 
 Kibana 本身没有独立集群共识/选主机制，本目录不提供 `cluster` 形态；若需多实例高可用，可部署多个裸机或 Docker Kibana 实例共享同一 ES 并前置负载均衡（详见第 11.3 节）。
@@ -55,12 +55,12 @@ kibana/
 
 | 形态 | 目录 | 运行载体 | 端口 | 依赖/数据 | 适用场景 |
 | --- | --- | --- | --- | --- | --- |
-| 裸机单机 | `01-standalone/` | systemd 服务 `kibana`，`/opt/kibana` + `/etc/kibana` | `5601`（默认 `0.0.0.0`，可用 `KIBANA_HOST`/`KIBANA_PORT` 调整） | 可访问的 Elasticsearch 9.6.0（默认 `http://127.0.0.1:9200`；数据目录 `/var/lib/kibana`） | 物理机/虚机直接部署、不使用 Docker |
+| 裸机单机 | `01-standalone/` | systemd 服务 `kibana`，`/opt/kibana` + `/etc/kibana` | `5601`（默认 `0.0.0.0`，可用 `KIBANA_HOST`/`KIBANA_PORT` 调整） | 可访问的 Elasticsearch 9.6.0（连接默认 secure 裸机 ES 用 HTTPS+kibana_system+CA；连接 insecure/Docker ES 用 HTTP；数据目录 `/var/lib/kibana`） | 物理机/虚机直接部署、不使用 Docker |
 | Docker 单机 | `02-docker/` | 容器 `kibana`（`docker.elastic.co/kibana/kibana:9.6.0`），外部网络 `es-net` | 宿主机 `5601:5601` | 必须先启动 Elasticsearch 9.6.0 单机 Docker（提供 `es-net` 与容器/主机名 `elasticsearch`，`http://elasticsearch:9200`）；数据卷 `kibana-data` | 开发/测试快速启动、与 ES 单机 Docker 联调 |
 
 要点：
 
-- **裸机单机**不依赖 Docker/es-net，直接连接 `elasticsearch.hosts` 中配置的 ES 地址；默认对接同机裸机 ES 9.6.0（`elasticsearch/01-standalone` 默认监听 `0.0.0.0:9200`），也可通过 `KIBANA_ES_HOSTS` 指向 Docker 暴露的 `9200` 或 ES 集群多节点；
+- **裸机单机**不依赖 Docker/es-net，直接连接 `elasticsearch.hosts` 中配置的 ES 地址；连接同机默认 secure 的裸机 ES（`elasticsearch/01-standalone`，HTTPS 9200）需传入 `KIBANA_ES_HOSTS=https://127.0.0.1:9200`、`kibana_system` 密码（`/etc/elasticsearch/credentials.env`）与 `KIBANA_ES_CA_CERT=/etc/elasticsearch/certs/ca.crt`；若 ES 使用 `ES_SECURITY_MODE=insecure` 或连接 Docker/集群演练 ES（关闭 security），用 `http://` 无认证；也可通过 `KIBANA_ES_HOSTS` 指向其它 ES 单机或集群多节点；
 - **Docker 单机**必须在 `kibana/02-docker` 使用外部网络 `es-net`（`external: true`，`name: es-net`），部署/升级前会检查 `docker network inspect es-net`，不存在则明确报错并提示先部署 ES 单机 Docker（`cd ../elasticsearch && ./manage.sh docker deploy`）；
 - `elasticsearch/03-cluster` 使用独立网络 `es-cluster-net`，Docker Kibana 默认无法通过 `es-net` 直连；裸机 Kibana 连接 ES 集群可把 `KIBANA_ES_HOSTS` 设置为各节点可达的 `http://IP:9200` 列表；
 - 两种形态不要在同一台机器上同时占用 `5601`；`5601` 仅建议对运维网段开放，禁止暴露公网。
@@ -82,17 +82,23 @@ kibana/
 
 ### 4.1 裸机单机（推荐用于无 Docker 的物理机/虚机）
 
-前置：先启动 Elasticsearch 9.6.0（或已有可达的 ES 9.6.0）。
+前置：先启动 Elasticsearch 9.6.0（或已有可达的 ES 9.6.0）。注意 `elasticsearch/01-standalone` 默认 secure（HTTPS TLS + 强口令）：
 
 ```bash
-# 1) 启动 ES 裸机单机（如尚未部署）
+# 1) 启动 ES 裸机单机（默认 secure：HTTPS + 强口令，凭据见 /etc/elasticsearch/credentials.env）
 cd elasticsearch && sudo ./manage.sh single deploy
-# 2) 部署 Kibana 裸机单机
-cd ../kibana && sudo ./manage.sh single deploy
+# 2) 部署 Kibana 裸机单机（连接默认 secure ES 需 HTTPS + kibana_system + CA）
+cd ../kibana
+ES_KIBANA_PASS="$(sudo sed -n "s/^ES_KIBANA_SYSTEM_PASSWORD='//;s/'$//p" /etc/elasticsearch/credentials.env)"
+sudo KIBANA_ES_HOSTS="https://127.0.0.1:9200" \
+     KIBANA_ES_USERNAME="kibana_system" KIBANA_ES_PASSWORD="$ES_KIBANA_PASS" \
+     KIBANA_ES_CA_CERT="/etc/elasticsearch/certs/ca.crt" \
+     ./manage.sh single deploy
 # 3) 验证
 ./manage.sh single verify
-# 或直接执行安装脚本：
-#   sudo bash kibana/01-standalone/install-kibana.sh
+# 或直接执行安装脚本（同样带上 KIBANA_ES_* 环境变量）：
+#   sudo KIBANA_ES_HOSTS=... KIBANA_ES_USERNAME=... KIBANA_ES_PASSWORD=... KIBANA_ES_CA_CERT=... bash kibana/01-standalone/install-kibana.sh
+# 若 ES 显式使用 ES_SECURITY_MODE=insecure（无认证明文 HTTP），则无需用户名/密码/CA，使用 KIBANA_ES_HOSTS=http://127.0.0.1:9200。
 ```
 
 ### 4.2 Docker 单机
@@ -313,7 +319,7 @@ docker load -i kibana-<新版本>.tar
 
 ### 11.3 安全说明（红线）
 
-- **演练默认无认证**：两种形态默认对接 `xpack.security.enabled: false` 的 ES，Kibana 侧无认证即可访问 `/api/status` 与 Web UI，**仅限隔离内网/测试环境演练**；
+- **演练默认无认证仅适用于关闭 security 的 ES（Docker 形态/显式 insecure 的裸机 ES）**：`elasticsearch/01-standalone` 默认 secure（HTTPS TLS + 强口令），裸机 Kibana 对其必须配置 `KIBANA_ES_HOSTS=https://...`、`KIBANA_ES_USERNAME=kibana_system`、`KIBANA_ES_PASSWORD`、`KIBANA_ES_CA_CERT`；关闭 security 的 ES 仅用于隔离内网/测试环境演练；
 - **严禁将 `5601`/`9200` 暴露到公网或不可信网络**：`5601` 仅对运维网段开放；建议通过防火墙/安全组限制源 IP；
 - **生产必须开启 Elasticsearch security 与 TLS**：
   - ES 启用 `xpack.security.enabled: true`、HTTP/transport TLS、强口令用户与最小权限角色（RBAC）；
@@ -351,7 +357,7 @@ docker load -i kibana-<新版本>.tar
 
 ## 13. 常见问题（FAQ）
 
-- **裸机安装提示无法访问 Elasticsearch**：先确认 ES 已启动并 `curl -fsS http://127.0.0.1:9200/` 返回 200；ES 在其他地址/端口时用 `KIBANA_ES_HOSTS` 指定；返回 401/403 时配置 `KIBANA_ES_USERNAME`/`KIBANA_ES_PASSWORD`（HTTPS 同时配置 `KIBANA_ES_CA_CERT`）。
+- **裸机安装提示无法访问 Elasticsearch**：先确认 ES 已启动且根端点可访问；若连接默认 secure 的裸机 ES，请使用 `curl -fsS --cacert /etc/elasticsearch/certs/ca.crt -u "elastic:<密码>" https://127.0.0.1:9200/` 验证，并为 Kibana 配置 `KIBANA_ES_HOSTS=https://127.0.0.1:9200`、`KIBANA_ES_USERNAME=kibana_system`、`KIBANA_ES_PASSWORD`（`/etc/elasticsearch/credentials.env`）与 `KIBANA_ES_CA_CERT=/etc/elasticsearch/certs/ca.crt`；若 ES 为 `ES_SECURITY_MODE=insecure` 或 Docker 演练 ES，则使用 `http://127.0.0.1:9200` 无认证。
 - **裸机安装提示未内置 SHA512**：非 9.6.0 版本未内置，设置 `KIBANA_SHA512=<128位hex>` 或测试环境 `KIBANA_SKIP_CHECKSUM=1`；正式环境建议保持校验。
 - **裸机等待 `/api/status` 超时**：查看 `journalctl -u kibana -n 100 --no-pager`；常见原因：ES 不可达/认证失败、5601 被占用、内存不足（Kibana 常驻约数百 MB~1GB，建议至少 2GB 可用内存）、`/var/lib/kibana` 权限异常。
 - **裸机 server.host 改为具体 IP 后 `manage.sh single verify` 仍访问失败**：`manage.sh` 会读取 `/etc/kibana/kibana.yml` 的 `server.host`/`server.port` 自动调整探测地址；如仍失败请确认防火墙与本机地址正确，或临时用 `KIBANA_PORT`/`KIBANA_HOST` 环境变量覆盖。
