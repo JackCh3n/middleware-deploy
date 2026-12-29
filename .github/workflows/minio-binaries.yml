@@ -1,0 +1,81 @@
+name: MinIO Binaries
+
+# 从固定源码 tag 构建 MinIO / mc 的 Linux amd64 + arm64 二进制包：
+#   - push main（minio/**、构建脚本或本 workflow 变更）：自动构建并上传 Actions 制品
+#   - workflow_dispatch：手动构建；默认同时创建/更新 GitHub Release（tag: minio-<MINIO_VERSION>）并上传附件
+# CNB 对应流水线见 .cnb.yml 的 minio-binaries（自动构建并上传 commit 附件）
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "创建/更新 GitHub Release 并上传二进制附件"
+        required: true
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - "minio/**"
+      - "scripts/build-minio-binaries.sh"
+      - ".github/workflows/minio-binaries.yml"
+
+permissions:
+  contents: write
+
+env:
+  MINIO_VERSION: RELEASE.2025-10-15T17-29-55Z
+  MC_VERSION: RELEASE.2025-08-13T08-35-41Z
+  MINIO_COMMIT: 9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a
+  MC_COMMIT: 7394ce0dd2a80935aded936b09fa12cbb3cb8096
+
+jobs:
+  build:
+    name: 构建 MinIO 多架构二进制
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Go 1.24.8
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.8"
+          cache: false
+
+      - name: 构建 minio + mc（linux/amd64、linux/arm64）
+        env:
+          MINIO_GOPROXY: https://proxy.golang.org,direct
+        run: bash scripts/build-minio-binaries.sh
+
+      - name: 上传 Actions 制品
+        uses: actions/upload-artifact@v4
+        with:
+          name: minio-binaries-${{ env.MINIO_VERSION }}
+          path: |
+            dist/minio-binaries/*.tar.gz
+            dist/minio-binaries/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: 发布 GitHub Release 附件
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: minio-${{ env.MINIO_VERSION }}
+          TITLE: MinIO ${{ env.MINIO_VERSION }}（linux amd64/arm64 二进制）
+        run: |
+          set -euo pipefail
+          NOTES="$(printf '%s\n' \
+            "MinIO ${MINIO_VERSION} / mc ${MC_VERSION} 的 Linux 多架构二进制，由 GitHub Actions 从固定源码 tag 构建。" \
+            "" \
+            "- 包含：minio 服务端、mc 客户端、许可证、BUILD-INFO.txt" \
+            "- 架构：linux-amd64、linux-arm64（静态二进制 CGO_ENABLED=0）" \
+            "- 校验：sha256sum -c SHA256SUMS" \
+            "- 解压后可将 minio/mc 放到目标机 /usr/local/src/minio、/usr/local/src/mc，再执行 minio/01-standalone/install-minio.sh 或 minio/04-cluster-binary/install-minio-node.sh")"
+          ASSETS=(dist/minio-binaries/*.tar.gz dist/minio-binaries/SHA256SUMS)
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
+          else
+            gh release create "${TAG}" "${ASSETS[@]}" --title "${TITLE}" --notes "${NOTES}"
+          fi

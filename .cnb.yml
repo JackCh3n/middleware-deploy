@@ -4,6 +4,9 @@
 #   - 仅当 VERSION 对应的 tag vX.Y.Z 尚不存在（版本变化）时构建发布制品并推送镜像
 #   - 镜像同时打 sha-<7位>、latest、semver 三个 tag 到 CNB 制品库
 #   - 版本未变化时只做校验，不重复构建/推送（幂等）
+#   - MinIO 社区版 source-only：minio/** 或构建脚本变更时，使用 golang:1.24.8
+#     从固定源码 tag 构建 minio/mc 的 linux-amd64 + linux-arm64 二进制，
+#     并上传为当前 commit 附件（对应 GitHub Actions: .github/workflows/minio-binaries.yml）
 main:
   push:
     - name: validate-and-release
@@ -54,6 +57,33 @@ main:
               --label "org.opencontainers.image.source=https://cnb.cool/${CNB_REPO_SLUG}" \
               --label "org.opencontainers.image.version=${VER}" \
               --push .
+    - name: minio-binaries
+      ifModify:
+        - "minio/**"
+        - "scripts/build-minio-binaries.sh"
+        - ".github/workflows/minio-binaries.yml"
+        - ".cnb.yml"
+      runner:
+        cpus: 2
+      docker:
+        image: golang:1.24.8
+      env:
+        MINIO_VERSION: RELEASE.2025-10-15T17-29-55Z
+        MC_VERSION: RELEASE.2025-08-13T08-35-41Z
+        MINIO_COMMIT: 9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a
+        MC_COMMIT: 7394ce0dd2a80935aded936b09fa12cbb3cb8096
+        MINIO_GOPROXY: https://goproxy.cn,direct
+      stages:
+        - name: 构建 MinIO 多架构二进制
+          script: |
+            set -euo pipefail
+            bash scripts/build-minio-binaries.sh
+        - name: 上传 commit 附件
+          image: cnbcool/attachments:latest
+          settings:
+            attachments:
+              - "./dist/minio-binaries/*.tar.gz"
+              - "./dist/minio-binaries/SHA256SUMS"
   pull_request:
     - name: pr-validate
       stages:
