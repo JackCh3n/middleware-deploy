@@ -1,8 +1,9 @@
-# MySQL 8.4 LTS 裸机单机形态（01-standalone）
+# MySQL 8.4 LTS / 5.7.44 兼容分支裸机单机形态（01-standalone）
 
-本目录提供 MySQL 8.4 LTS 在 Linux 裸机上的单机安装脚本与生产调优配置：通过 MySQL 官方 YUM/APT 软件源安装 `mysql-community-server`（EL7 与 Ubuntu 20.04 自动回退到 MySQL 8.0 兼容分支），由 systemd 托管（EL/Kylin 服务名 `mysqld`，Ubuntu 服务名 `mysql`）。
+本目录提供 MySQL 在 Linux 裸机上的单机安装脚本与生产调优配置：默认通过 MySQL 官方 YUM/APT 软件源安装 **MySQL 8.4 LTS（8.4.13）** 的 `mysql-community-server`（EL7 与 Ubuntu 20.04 自动回退到 MySQL 8.0 兼容分支），并可通过 `MYSQL_VERSION=5.7.44` 安装 **MySQL 5.7.44 兼容分支**（5.7 最终版，2023-10-31 已 EOL；仅 EL7 x86_64 官方 YUM 源），由 systemd 托管（EL/Kylin 服务名 `mysqld`，Ubuntu 服务名 `mysql`）。
 
-- 版本基线：**MySQL 8.4 LTS（当前 8.4.13）**
+- 默认版本基线：**MySQL 8.4 LTS（当前 8.4.13）**
+- 可选兼容分支：**MySQL 5.7.44（`MYSQL_VERSION=5.7.44`，仅 EL7 x86_64 自动安装）**
 - 官方下载页：`https://dev.mysql.com/downloads/mysql/`
 - 官方仓库页面：
   - YUM 仓库：`https://dev.mysql.com/downloads/repo/yum/`
@@ -17,6 +18,15 @@
 > 校验文件示例：`https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13-linux-glibc2.28-x86_64.tar.xz.md5`（aarch64 包同理为 `.tar.xz.md5`）。  
 > 注：Linux Generic 包与脚本当前自动使用的官方 YUM/APT 源是两种安装途径；本目录 `install-mysql.sh` 使用官方软件源安装服务端，不使用 Generic tarball 自动解压安装；离线且无本地 MySQL 源时可在目标机手工解压部署 Generic 包（参考官方文档）后再用本目录配置/验证，或提前准备内网镜像源/已安装服务端。
 
+**MySQL 5.7.44 官方 Generic 包（仅 x86_64，glibc 2.12+；无 aarch64 通用包）**：
+
+| 架构 | 文件名 | 官方直链 | 大小 | MD5（官方 `.md5`） |
+| --- | --- | --- | --- | --- |
+| x86_64 | `mysql-5.7.44-linux-glibc2.12-x86_64.tar.gz` | `https://cdn.mysql.com/Downloads/MySQL-5.7/mysql-5.7.44-linux-glibc2.12-x86_64.tar.gz` | `694,785,800` 字节 | `d7c8436bbf456e9a4398011a0c52bc40` |
+
+> 校验文件：`https://cdn.mysql.com/Downloads/MySQL-5.7/mysql-5.7.44-linux-glibc2.12-x86_64.tar.gz.md5`。
+> 5.7 官方 APT 仓库仅支持 Ubuntu bionic 且止步 5.7.42，不提供 5.7.44；EL8/EL9/Ubuntu/Kylin（非显式 EL7 尝试）请使用 Docker 形态 `mysql:5.7.44`（架构以 `docker manifest inspect mysql:5.7.44` 为准）或手工部署上述 Generic 包。
+
 ### 官方源地址与架构支持
 
 | 项目 | 地址 / 说明 |
@@ -24,7 +34,9 @@
 | MySQL 8.4 社区源 RPM（EL8） | `https://dev.mysql.com/get/mysql84-community-release-el8-3.noarch.rpm` |
 | MySQL 8.4 社区源 RPM（EL9） | `https://dev.mysql.com/get/mysql84-community-release-el9-4.noarch.rpm` |
 | MySQL 8.0 社区源 RPM（EL7 兼容分支，已 EOL） | `https://dev.mysql.com/get/mysql80-community-release-el7-11.noarch.rpm` |
+| MySQL 5.7 社区源 RPM（EL7 x86_64，5.7.44 兼容分支，已 EOL） | `https://dev.mysql.com/get/mysql57-community-release-el7-11.noarch.rpm` |
 | YUM 8.4 仓库 | `https://repo.mysql.com/yum/mysql-8.4-community/el/8/`、`.../el/9/`（均有 `x86_64/` 与 `aarch64/` 子目录；Kylin V10 默认用 `el/8`） |
+| YUM 5.7 仓库 | `https://repo.mysql.com/yum/mysql-5.7-community/el/7/x86_64/`（仅 EL7 x86_64，最终版 `5.7.44-1.el7`） |
 | APT GPG 公钥 | `https://repo.mysql.com/RPM-GPG-KEY-mysql-2025` |
 | APT 8.4 仓库 | `https://repo.mysql.com/apt/ubuntu`（`jammy`/`noble` 的 `mysql-8.4-lts` 组件；当前仅提供 `amd64` 包，`binary-arm64` 不存在） |
 | Ubuntu 22.04/24.04 ARM64 | 官方 APT 仓库未提供 aarch64 包，脚本检测到 Ubuntu ARM64 会明确报错；请使用上表 `mysql-8.4.13-linux-glibc2.28-aarch64.tar.xz` 手动部署，或改用 EL8/EL9 aarch64 官方 YUM 源 |
@@ -49,10 +61,12 @@
 ### 版本与系统分支说明
 
 - **EL8/EL9、Kylin V10（`MYSQL_EL_REPO_MAJOR` 默认 8）、Ubuntu 22.04/24.04 x86_64**：安装 MySQL **8.4 LTS（当前 8.4.13）** 官方源；
-- **EL7**：MySQL 8.4.11 起官方移除 EL7 支持，脚本自动使用 `mysql80-community-release-el7-11` 兼容源安装 **MySQL 8.0.46（已 EOL）** 并告警；
+- **EL7**：MySQL 8.4.11 起官方移除 EL7 支持，脚本默认使用 `mysql80-community-release-el7-11` 兼容源安装 **MySQL 8.0.46（已 EOL）** 并告警；设置 `MYSQL_VERSION=5.7.44` 时改用 `mysql57-community-release-el7-11` 安装 **MySQL 5.7.44（已 EOL）**；
+- **MySQL 5.7.44 兼容分支（`MYSQL_VERSION=5.7.44`）**：仅 **EL7 x86_64** 官方 YUM 源支持自动安装（固定安装 `mysql-community-server-5.7.44` 并校验版本）；EL8/EL9、Ubuntu 会明确报错，请使用 Docker 形态（`mysql:5.7.44`）或手工部署 Generic 包；Kylin V10 需显式 `MYSQL_EL_REPO_MAJOR=7` 才尝试（不保证兼容）。5.7 配置自动把 `binlog_expire_logs_seconds` 改写为 `expire_logs_days = 7`；已安装 8.x 的主机不支持原地降级到 5.7.44；
 - **Ubuntu 20.04（focal）**：官方 APT 源未提供 `mysql-8.4-lts` 组件，脚本保留发行版 `mysql-server` 8.0 兼容分支（已 EOL）并告警；
 - **Ubuntu 22.04/24.04 ARM64**：官方 APT 仓库无 `arm64` 包，脚本会提前报错退出，请改用 Generic aarch64 通用包手动部署或 EL8/EL9 aarch64；
 - **8.4 兼容提示**：默认禁用 `mysql_native_password`（本方案统一使用 `caching_sha2_password`）；`SHOW MASTER STATUS` 已移除，改用 `SHOW BINARY LOG STATUS`；半同步复制插件使用 `semisync_source.so` / `semisync_replica.so`。
+- **5.7 兼容提示**：默认认证插件为 `mysql_native_password`；使用 `expire_logs_days`、`slave_parallel_workers`、`CHANGE MASTER TO` / `START SLAVE` / `SHOW SLAVE STATUS`；不支持 `SET PERSIST`、`--get-server-public-key`；5.7 已于 2023-10-31 EOL，仅用于存量系统过渡。
 
 ## 3. 一键安装
 
@@ -61,16 +75,20 @@ cd mysql/01-standalone
 # 先修改 install-mysql.sh 顶部 MYSQL_ROOT_PASS（生产必须使用强密码）
 sudo bash install-mysql.sh
 
+# 5.7.44 兼容分支（仅 EL7 x86_64；5.7 默认未启用 validate_password，仍建议强密码）
+sudo MYSQL_VERSION=5.7.44 bash install-mysql.sh
+
 # 或通过统一运维入口（等价，需 root）
 cd mysql
 sudo ./manage.sh single deploy
+sudo MYSQL_VERSION=5.7.44 ./manage.sh single deploy   # 5.7.44 兼容分支
 ```
 
 安装脚本执行流程：
 
 1. 校验 root、同目录 `my.cnf` 是否存在；识别操作系统与版本分支（yum / apt 双分支）；
 2. 解析软件源分支（见上），安装 MySQL 官方社区源 RPM 或配置官方 APT 源（Ubuntu 22.04/24.04 jammy/noble 使用 `repo.mysql.com` 的 `mysql-8.4-lts` 组件；Ubuntu 20.04 使用发行版 `mysql-server` 8.0；Kylin 默认 `el/8`）；EL8 先禁用 AppStream 内置 `mysql` 模块；
-3. 备份原配置并安装 `my.cnf`：CentOS/Kylin 写到 `/etc/my.cnf`（原文件备份 `.bak.时间戳`）；Ubuntu 写到 `/etc/mysql/mysql.conf.d/zz-middleware.cnf`（Ubuntu 的 mysqld 不读取 `/etc/my.cnf`，必须走 `/etc/mysql/my.cnf` include 链）并改写 socket 路径为 `/var/run/mysqld/mysqld.sock`；配置权限设为 `0644`；
+3. 备份原配置并安装 `my.cnf`：CentOS/Kylin 写到 `/etc/my.cnf`（原文件备份 `.bak.时间戳`）；Ubuntu 写到 `/etc/mysql/mysql.conf.d/zz-middleware.cnf`（Ubuntu 的 mysqld 不读取 `/etc/my.cnf`，必须走 `/etc/mysql/my.cnf` include 链）并改写 socket 路径为 `/var/run/mysqld/mysqld.sock`；配置权限设为 `0644`；`MYSQL_VERSION=5.7.44` 时自动把 `binlog_expire_logs_seconds` 改写为 `expire_logs_days = 7`；
 4. `systemctl enable --now` 启动服务（服务名 `mysqld`/`mysql`），等待 `mysqladmin ping` 就绪；
 5. root 密码初始化：
    - EL：从 `/var/log/mysqld.log` 提取 `temporary password`，用 `--connect-expired-password` 执行 `ALTER USER 'root'@'localhost' IDENTIFIED BY '${MYSQL_ROOT_PASS}'`；
@@ -82,7 +100,7 @@ sudo ./manage.sh single deploy
 
 ```bash
 mysqladmin -uroot -p'你的密码' ping          # 期望输出 mysqld is alive
-mysql -uroot -p'你的密码' -e "SELECT VERSION();"   # 期望 8.4.x（EL7/Ubuntu 20.04 兼容分支为 8.0.x）
+mysql -uroot -p'你的密码' -e "SELECT VERSION();"   # 期望 8.4.x（8.0 兼容分支为 8.0.x；5.7 兼容分支为 5.7.44）
 mysql -uroot -p'你的密码' -e "SELECT @@bind_address, @@port, @@gtid_mode, @@log_bin;"
 
 systemctl status mysqld --no-pager          # EL/Kylin
@@ -136,7 +154,8 @@ sudo ./manage.sh single deploy              # 安装（已运行则跳过）
   ```
 - **配置权限**：`/etc/my.cnf`、`/etc/mysql/mysql.conf.d/zz-middleware.cnf` 必须 `644/640` 且不能 world-writable（否则 MySQL 忽略该配置）；
 - **账号权限**：裸机单机默认仅配置 root@localhost；业务账号/最小权限请按业务建库建用户，不要使用 root 做为应用账号；
-- **Generic 包说明**：`mysql-8.4.13-linux-glibc2.28-*.tar.xz` 需目标系统 glibc ≥ 2.28（EL8/EL9、Kylin V10、Ubuntu 22.04+ 满足；CentOS 7 glibc 2.17 不适用，EL7 请使用 8.0 兼容源）；从 tarball 手工部署时需自行初始化、配置 `/etc/my.cnf` 与 systemd 服务，并确保 `mysql` 运行用户、数据目录权限正确。
+- **Generic 包说明**：`mysql-8.4.13-linux-glibc2.28-*.tar.xz` 需目标系统 glibc ≥ 2.28（EL8/EL9、Kylin V10、Ubuntu 22.04+ 满足；CentOS 7 glibc 2.17 不适用，EL7 请使用 8.0 或 5.7.44 兼容源）；5.7.44 仅提供 `mysql-5.7.44-linux-glibc2.12-x86_64.tar.gz`（无 aarch64）；从 tarball 手工部署时需自行初始化、配置 `/etc/my.cnf` 与 systemd 服务，并确保 `mysql` 运行用户、数据目录权限正确。
+- **5.7.44 安全与升级**：5.7 已 EOL，仅用于存量系统兼容；`manage.sh single upgrade 5.7.44` 会打印 EL7 安装步骤；不支持 5.7 -> 8.4 直接原地升级（需经 8.0 中转或备份导入新实例）；生产环境请限制 3306 来源并尽快规划迁移到 8.4 LTS。
 
 ## 8. 常见问题
 

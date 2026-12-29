@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # =============================================================================
-# MySQL 8.4 LTS 裸机二进制一主二从 GTID 集群 —— 单节点安装脚本
+# MySQL 裸机二进制一主二从 GTID 集群 —— 单节点安装脚本（默认 8.4.13，兼容 5.7.44）
 # 兼容：CentOS/RHEL/Rocky/Alma/OL 7/8/9、银河麒麟 V10（yum，默认 el/8 源）、
 #       Ubuntu 20.04/22.04/24.04
+# 版本选择：MYSQL_VERSION=8.4.13（默认）| 5.7.44（5.7 最终版，已 EOL；仅 EL7 x86_64 官方 YUM 源）
 # 官方下载页：https://dev.mysql.com/downloads/mysql/ ；官方源页面：
 #   YUM https://dev.mysql.com/downloads/repo/yum/ ；APT https://dev.mysql.com/downloads/repo/apt/
 # 官方 Linux Generic 8.4.13 包（glibc 2.28+）：
 #   x86_64 https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13-linux-glibc2.28-x86_64.tar.xz
 #   aarch64 https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13-linux-glibc2.28-aarch64.tar.xz
+# 官方 Linux Generic 5.7.44 包（glibc 2.12+，仅 x86_64；无 aarch64 通用包）：
+#   https://cdn.mysql.com/Downloads/MySQL-5.7/mysql-5.7.44-linux-glibc2.12-x86_64.tar.gz
 # 说明：官方 YUM 源提供 x86_64 与 aarch64 仓库（EL8/EL9/Kylin 默认 el8 均可用）；官方 Ubuntu APT
 #   仓库当前仅提供 amd64 包（binary-arm64 不存在），Ubuntu ARM64 请使用上面的 aarch64 通用包手动部署。
 #
@@ -16,17 +19,22 @@
 #        MYSQL_ROOT_PASS="满足策略的强口令" \
 #        MYSQL_REPL_PASS="复制/校验账号密码" \
 #        bash install-mysql-node.sh
+#   # 5.7.44 兼容分支（仅 EL7 x86_64）：
+#   sudo MYSQL_VERSION=5.7.44 MYSQL_CLUSTER_NODES="..." ... bash install-mysql-node.sh
 #
 # 角色约定：节点列表第 1 个节点为 master（read_only=OFF），第 2/3 个为 slave
 #           （read_only=ON），server-id 依次为 1/2/3。
 # 说明：
-#   - 安装 MySQL 8.4 LTS（EL7 与 Ubuntu 20.04 回退 8.0 兼容分支，与 01-standalone 一致）；
-#   - 每台节点都会在本机创建 repl@'%' 账号（REPLICATION SLAVE/CLIENT/ADMIN/PROCESS 权限，
-#     以及 db_repl_test.* 权限供 verify.sh 远程校验），root 仅保留本机访问；
+#   - 默认安装 MySQL 8.4 LTS（EL7 与 Ubuntu 20.04 回退 8.0 兼容分支，与 01-standalone 一致）；
+#   - MYSQL_VERSION=5.7.44 时安装 MySQL 5.7.44（仅 EL7 x86_64 官方 YUM 源），配置自动改写为
+#     expire_logs_days / slave_parallel_workers，repl 额外授予 SUPER（5.7 远程 CHANGE MASTER TO 需要）；
+#   - 每台节点都会在本机创建 repl@'%' 账号（8.x：REPLICATION SLAVE/CLIENT/ADMIN/PROCESS；
+#     5.7：REPLICATION SLAVE/CLIENT/PROCESS/SUPER），以及 db_repl_test.* 权限供 verify.sh 远程校验，
+#     root 仅保留本机访问；
 #   - 三台全部安装完成后，在任意一台执行 setup-replication.sh 建立 GTID 复制，
 #     再执行 verify.sh 验证；
 #   - 支持环境变量：MYSQL_CLUSTER_NODES、MYSQL_NODE_NAME、MYSQL_SKIP_IP_CHECK、
-#     MYSQL_PORT（默认 3306）、MYSQL_ROOT_PASS、MYSQL_REPL_PASS、
+#     MYSQL_PORT（默认 3306）、MYSQL_ROOT_PASS、MYSQL_REPL_PASS、MYSQL_VERSION（8.4.13|5.7.44）、
 #     MYSQL_BUFFER_POOL（默认 512M）、MYSQL_EL_REPO_MAJOR、WAIT_TIMEOUT（默认 120）。
 # =============================================================================
 set -euo pipefail
@@ -38,6 +46,9 @@ MYSQL_NODE_NAME="${MYSQL_NODE_NAME:-}"
 MYSQL_PORT="${MYSQL_PORT:-3306}"
 MYSQL_ROOT_PASS="${MYSQL_ROOT_PASS:-}"
 MYSQL_REPL_PASS="${MYSQL_REPL_PASS:-}"
+MYSQL_VERSION_EXPLICIT=0
+[ -n "${MYSQL_VERSION:-}" ] && MYSQL_VERSION_EXPLICIT=1
+MYSQL_VERSION="${MYSQL_VERSION:-8.4.13}"
 MYSQL_BUFFER_POOL="${MYSQL_BUFFER_POOL:-512M}"
 MYSQL_EL_REPO_MAJOR="${MYSQL_EL_REPO_MAJOR:-}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-120}"
@@ -49,6 +60,8 @@ SECRET_ENV_FILE="${CONF_DIR}/cluster-secret.env"
 RPM84_EL8="https://dev.mysql.com/get/mysql84-community-release-el8-3.noarch.rpm"
 RPM84_EL9="https://dev.mysql.com/get/mysql84-community-release-el9-4.noarch.rpm"
 RPM80_EL7="https://dev.mysql.com/get/mysql80-community-release-el7-11.noarch.rpm"
+RPM57_EL7="https://dev.mysql.com/get/mysql57-community-release-el7-11.noarch.rpm"
+MYSQL57_VER="5.7.44"
 MYSQL_APT_KEY="https://repo.mysql.com/RPM-GPG-KEY-mysql-2025"
 MYSQL_APT_BASE="https://repo.mysql.com/apt/ubuntu"
 
@@ -57,6 +70,27 @@ log_sub()  { echo "[INFO]     $*"; }
 log_ok()   { echo "[OK] $*"; }
 log_warn() { echo "[WARN] $*"; }
 die()      { echo "[ERROR] $*" >&2; exit 1; }
+
+# 版本归一化：8.4.13（默认）/ 5.7.44（5.7 兼容分支，已 EOL）
+case "${MYSQL_VERSION}" in
+  8.4|8.4.13) MYSQL_VERSION="8.4.13" ;;
+  5.7|5.7.44) MYSQL_VERSION="5.7.44" ;;
+  *) die "不支持的 MYSQL_VERSION：${MYSQL_VERSION}（仅支持 8.4.13 默认 / 5.7.44 兼容分支）" ;;
+esac
+# 未显式指定版本时，若本机已安装 5.7.x，自动沿用 5.7.44 兼容分支（避免重跑脚本误改配置为 8.x）
+if [ "${MYSQL_VERSION_EXPLICIT}" -eq 0 ] && command -v mysqld >/dev/null 2>&1; then
+  EXISTING_MYSQLD_VER="$(mysqld --version 2>/dev/null || true)"
+  case "${EXISTING_MYSQLD_VER}" in
+    *5.7.*)
+      MYSQL_VERSION="5.7.44"
+      log_warn "检测到已安装 MySQL 5.7（${EXISTING_MYSQLD_VER}），自动沿用 5.7.44 兼容分支"
+      ;;
+  esac
+fi
+AUTH_PLUGIN="caching_sha2_password"
+if [ "${MYSQL_VERSION}" = "${MYSQL57_VER}" ]; then
+  AUTH_PLUGIN="mysql_native_password"
+fi
 
 read_env_value() { grep -E "^$1=" "$2" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' || true; }
 is_ipv4() {
@@ -171,22 +205,39 @@ log_info "集群节点：${MYSQL_CLUSTER_NODES}（第 1 个为 master，其余�
 . /etc/os-release
 OS_ID="${ID:-}"; OS_VER="${VERSION_ID:-}"; OS_CODENAME="${VERSION_CODENAME:-}"
 log_info "检测到操作系统：${OS_ID} ${OS_VER}"
+log_info "目标 MySQL 版本：${MYSQL_VERSION}"
+if [ "${MYSQL_VERSION}" = "${MYSQL57_VER}" ]; then
+  log_warn "MySQL 5.7 已于 2023-10-31 EOL，5.7.44 为 5.7 最终版，仅用于存量系统兼容；建议规划迁移到 8.4 LTS"
+fi
 PKG_MGR=""; SVC_NAME=""; MYSQL_SERIES=""
 EL_VER=""
 case "${OS_ID}" in
   centos|rhel|rocky|almalinux|ol)
     PKG_MGR="yum"; SVC_NAME="mysqld"; EL_VER="${OS_VER%%.*}"
     case "${EL_VER}" in 7|8|9) ;; *) die "仅支持 EL 7/8/9，当前：${OS_VER:-未知}" ;; esac
+    if [ "${MYSQL_VERSION}" = "${MYSQL57_VER}" ]; then
+      [ "${EL_VER}" = "7" ] || die "MySQL 5.7.44 官方 YUM 源仅支持 EL7 x86_64（无 EL${EL_VER} 仓库）；请改用 Docker 形态（mysql:5.7.44）或按 04-cluster-binary/README.md 手工部署官方 Generic 包"
+      [ "$(uname -m)" = "x86_64" ] || die "MySQL 5.7.44 官方 YUM 源仅提供 x86_64（当前架构：$(uname -m)）；请改用 Docker 形态（mysql:5.7.44）"
+    fi
     ;;
   kylin)
     PKG_MGR="yum"; SVC_NAME="mysqld"
     KYLIN_MAJOR="${OS_VER#[Vv]}"; KYLIN_MAJOR="${KYLIN_MAJOR%%[!0-9]*}"
     [ "${KYLIN_MAJOR}" = "10" ] || die "仅支持 Kylin V10，当前版本：${OS_VER:-未知}"
-    EL_VER="${MYSQL_EL_REPO_MAJOR:-8}"
-    case "${EL_VER}" in 7|8|9) ;; *) die "MYSQL_EL_REPO_MAJOR 仅支持 7/8/9：${EL_VER}" ;; esac
+    if [ "${MYSQL_VERSION}" = "${MYSQL57_VER}" ]; then
+      EL_VER="${MYSQL_EL_REPO_MAJOR:-}"
+      [ "${EL_VER}" = "7" ] || die "MySQL 5.7.44 官方 YUM 源仅提供 EL7 仓库；Kylin V10 如需尝试请显式设置 MYSQL_EL_REPO_MAJOR=7（不保证兼容），否则请改用 Docker 形态 mysql:5.7.44"
+      [ "$(uname -m)" = "x86_64" ] || die "MySQL 5.7.44 官方 YUM 源仅提供 x86_64（当前架构：$(uname -m)）；请改用 Docker 形态 mysql:5.7.44"
+    else
+      EL_VER="${MYSQL_EL_REPO_MAJOR:-8}"
+      case "${EL_VER}" in 7|8|9) ;; *) die "MYSQL_EL_REPO_MAJOR 仅支持 7/8/9：${EL_VER}" ;; esac
+    fi
     ;;
   ubuntu)
     PKG_MGR="apt"; SVC_NAME="mysql"
+    if [ "${MYSQL_VERSION}" = "${MYSQL57_VER}" ]; then
+      die "MySQL 5.7.44 官方 APT 仓库仅 bionic 且止步 5.7.42，不提供 5.7.44；请改用 Docker 形态（mysql:5.7.44）或按 04-cluster-binary/README.md 手工部署官方 Generic 包（x86_64）"
+    fi
     if [ -z "${OS_CODENAME}" ] && command -v lsb_release >/dev/null 2>&1; then OS_CODENAME="$(lsb_release -cs)"; fi
     case "${OS_CODENAME}" in focal|jammy|noble) ;; *) die "仅支持 Ubuntu 20.04/22.04/24.04，当前：${OS_CODENAME:-未知}" ;; esac
     if [ "${OS_CODENAME}" != "focal" ] && { [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; }; then
@@ -203,12 +254,24 @@ mysql_pkg_installed() {
 }
 install_mysql_packages() {
   if mysql_pkg_installed; then
+    if [ "${MYSQL_VERSION}" = "${MYSQL57_VER}" ]; then
+      local installed_ver
+      installed_ver="$(mysqld --version 2>/dev/null || mysql --version 2>/dev/null || true)"
+      case "${installed_ver}" in
+        *5.7.44*) log_sub "检测到已安装 MySQL 5.7.44，跳过软件源配置与安装"; return 0 ;;
+        *) die "检测到已安装其他版本 MySQL（${installed_ver:-未知}），不支持原地切换到 5.7.44；请使用干净主机，或先备份并卸载旧版本" ;;
+      esac
+    fi
     log_sub "检测到已安装 MySQL 服务端，跳过软件源配置与安装"
     return 0
   fi
   if [ "${PKG_MGR}" = "yum" ]; then
     local repo_rpm
-    if [ "${EL_VER}" = "7" ]; then
+    if [ "${MYSQL_VERSION}" = "${MYSQL57_VER}" ]; then
+      repo_rpm="${RPM57_EL7}"; MYSQL_SERIES="5.7.44（5.7 兼容分支，已 EOL）"
+      # 清理其他版本社区源 RPM，避免 /etc/yum.repos.d/mysql-community.repo 文件冲突
+      yum remove -y mysql80-community-release mysql84-community-release >/dev/null 2>&1 || true
+    elif [ "${EL_VER}" = "7" ]; then
       repo_rpm="${RPM80_EL7}"; MYSQL_SERIES="8.0（EL7 兼容分支，已 EOL）"
       log_warn "EL7 不在 MySQL 8.4 官方支持范围，使用 mysql80 兼容源（已 EOL）；建议升级到 EL8/EL9"
     elif [ "${EL_VER}" = "8" ]; then repo_rpm="${RPM84_EL8}"; MYSQL_SERIES="8.4 LTS"
@@ -218,7 +281,11 @@ install_mysql_packages() {
     if [ "${EL_VER}" = "8" ]; then
       yum module disable -y mysql || log_warn "禁用 AppStream mysql 模块失败（若系统无该模块可忽略）"
     fi
-    yum install -y mysql-community-server || die "mysql-community-server 安装失败"
+    if [ "${MYSQL_VERSION}" = "${MYSQL57_VER}" ]; then
+      yum install -y "mysql-community-server-${MYSQL57_VER}" || die "mysql-community-server-${MYSQL57_VER} 安装失败"
+    else
+      yum install -y mysql-community-server || die "mysql-community-server 安装失败"
+    fi
   else
     export DEBIAN_FRONTEND=noninteractive
     if [ "${OS_CODENAME}" = "focal" ]; then
@@ -245,6 +312,13 @@ install_mysql_packages() {
 log_info "步骤 1/5：安装 MySQL 服务端..."
 install_mysql_packages
 MYSQL_VER_OUT="$(mysqld --version 2>/dev/null || mysql --version 2>/dev/null || true)"
+if [ "${MYSQL_VERSION}" = "${MYSQL57_VER}" ]; then
+  case "${MYSQL_VER_OUT}" in
+    *5.7.44*) ;;
+    *) die "安装版本校验失败：期望 5.7.44，实际 ${MYSQL_VER_OUT:-未知}" ;;
+  esac
+fi
+MYSQL_VER_SHORT="$(printf '%s' "${MYSQL_VER_OUT}" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
 log_ok "MySQL 服务端就绪：${MYSQL_VER_OUT:-版本未知}"
 
 # ---------- 2. 停止旧服务并安装配置 ----------
@@ -295,6 +369,16 @@ sed -e "s|__PORT__|${MYSQL_PORT}|g" \
 if grep -q '__[A-Z_][A-Z0-9_]*__' "${CNF_TMP}"; then
   rm -f "${CNF_TMP}"; die "配置模板占位符替换失败：${CNF_DST}"
 fi
+if [ "${MYSQL_VERSION}" = "${MYSQL57_VER}" ]; then
+  # 5.7 不识别 binlog_expire_logs_seconds / replica_parallel_workers
+  sed -i \
+    -e 's|^binlog_expire_logs_seconds[[:space:]]*=.*|expire_logs_days                = 7|' \
+    -e 's|^replica_parallel_workers[[:space:]]*=.*|slave_parallel_workers           = 4\nslave_parallel_type             = LOGICAL_CLOCK|' \
+    "${CNF_TMP}"
+  grep -q '^expire_logs_days' "${CNF_TMP}" || { rm -f "${CNF_TMP}"; die "5.7 配置改写失败：缺少 expire_logs_days"; }
+  grep -q '^slave_parallel_workers' "${CNF_TMP}" || { rm -f "${CNF_TMP}"; die "5.7 配置改写失败：缺少 slave_parallel_workers"; }
+  log_info "已按 MySQL 5.7 兼容格式改写配置（expire_logs_days / slave_parallel_workers）"
+fi
 chown root:root "${CNF_TMP}"; chmod 0644 "${CNF_TMP}"
 mv -f "${CNF_TMP}" "${CNF_DST}"
 log_info "已写入节点配置：${CNF_DST}（server-id=${SERVER_ID}, read_only=${READ_ONLY}）"
@@ -332,7 +416,7 @@ if ! root_auth_ok; then
   if ! root_auth_ok; then
     if mysql -uroot -N -s -e "SELECT 1" >/dev/null 2>&1; then
       # Ubuntu 等发行版默认 root@localhost 为 auth_socket（本机 root 免密登录）
-      mysql -uroot -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY '${MYSQL_ROOT_PASS}';" >/dev/null 2>&1 || true
+      mysql -uroot -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH ${AUTH_PLUGIN} BY '${MYSQL_ROOT_PASS}';" >/dev/null 2>&1 || true
     fi
   fi
   root_auth_ok || die "无法使用 MYSQL_ROOT_PASS 登录 root@localhost；请确认密码满足策略（长度>=8 且含大小写/数字/特殊字符），并检查 ${MYSQL_LOG_ERROR} 与 /var/lib/mysql 初始化状态，若数据目录已有旧密码请手动改密或清空数据目录重新初始化"
@@ -341,16 +425,29 @@ log_ok "root@localhost 密码认证通过"
 
 # ---------- 4. 创建 repl 复制/校验账号 ----------
 log_info "步骤 3/5：创建 repl@'%' 账号（复制 + verify 校验权限）..."
-mysql -uroot -p"${MYSQL_ROOT_PASS}" >/dev/null 2>&1 <<SQL
-CREATE USER IF NOT EXISTS 'repl'@'%' IDENTIFIED WITH caching_sha2_password BY '${MYSQL_REPL_PASS}';
-ALTER USER 'repl'@'%' IDENTIFIED WITH caching_sha2_password BY '${MYSQL_REPL_PASS}';
+if [ "${MYSQL_VERSION}" = "${MYSQL57_VER}" ]; then
+  # 5.7 无 REPLICATION_SLAVE_ADMIN 动态权限，远程 CHANGE MASTER TO / START SLAVE 需要 SUPER
+  mysql -uroot -p"${MYSQL_ROOT_PASS}" >/dev/null 2>&1 <<SQL
+CREATE USER IF NOT EXISTS 'repl'@'%' IDENTIFIED WITH ${AUTH_PLUGIN} BY '${MYSQL_REPL_PASS}';
+ALTER USER 'repl'@'%' IDENTIFIED WITH ${AUTH_PLUGIN} BY '${MYSQL_REPL_PASS}';
+GRANT REPLICATION SLAVE, REPLICATION CLIENT, PROCESS, SUPER ON *.* TO 'repl'@'%';
+GRANT ALL PRIVILEGES ON db_repl_test.* TO 'repl'@'%';
+FLUSH PRIVILEGES;
+SQL
+  mysql -h 127.0.0.1 -P "${MYSQL_PORT}" -urepl -p"${MYSQL_REPL_PASS}" \
+    -N -s -e "SELECT 1" >/dev/null 2>&1 || die "repl@'%' 本机 TCP 登录校验失败（请检查用户名密码策略与端口 ${MYSQL_PORT}）"
+else
+  mysql -uroot -p"${MYSQL_ROOT_PASS}" >/dev/null 2>&1 <<SQL
+CREATE USER IF NOT EXISTS 'repl'@'%' IDENTIFIED WITH ${AUTH_PLUGIN} BY '${MYSQL_REPL_PASS}';
+ALTER USER 'repl'@'%' IDENTIFIED WITH ${AUTH_PLUGIN} BY '${MYSQL_REPL_PASS}';
 GRANT REPLICATION SLAVE, REPLICATION CLIENT, PROCESS ON *.* TO 'repl'@'%';
 GRANT REPLICATION_SLAVE_ADMIN ON *.* TO 'repl'@'%';
 GRANT ALL PRIVILEGES ON db_repl_test.* TO 'repl'@'%';
 FLUSH PRIVILEGES;
 SQL
-mysql -h 127.0.0.1 -P "${MYSQL_PORT}" -urepl -p"${MYSQL_REPL_PASS}" --get-server-public-key \
-  -N -s -e "SELECT 1" >/dev/null 2>&1 || die "repl@'%' 本机 TCP 登录校验失败（请检查用户名密码策略与端口 ${MYSQL_PORT}）"
+  mysql -h 127.0.0.1 -P "${MYSQL_PORT}" -urepl -p"${MYSQL_REPL_PASS}" --get-server-public-key \
+    -N -s -e "SELECT 1" >/dev/null 2>&1 || die "repl@'%' 本机 TCP 登录校验失败（请检查用户名密码策略与端口 ${MYSQL_PORT}）"
+fi
 log_ok "repl@'%' 账号创建并本机验证通过"
 
 # ---------- 5. 保存集群元数据与密钥 ----------
@@ -366,7 +463,8 @@ CE_TMP="${CLUSTER_ENV_FILE}.tmp.$$"
   printf 'MYSQL_PORT=%s\n' "${MYSQL_PORT}"
   printf 'MYSQL_MASTER_NAME=%s\n' "${CLUSTER_NAMES[0]}"
   printf 'MYSQL_MASTER_IP=%s\n' "${CLUSTER_IPS[0]}"
-  printf 'MYSQL_VERSION=%s\n' "${MYSQL_VER_OUT:-unknown}"
+  printf 'MYSQL_MAJOR=%s\n' "${MYSQL_VERSION%.*}"
+  printf 'MYSQL_SERVER_VERSION=%s\n' "${MYSQL_VER_SHORT:-unknown}"
   printf 'MYSQL_SERVICE=%s\n' "${SVC_NAME}"
   printf 'MYSQL_CONFIG=%s\n' "${CNF_DST}"
   printf 'MYSQL_LOG_ERROR=%s\n' "${MYSQL_LOG_ERROR}"
@@ -387,9 +485,13 @@ mv -f "${SE_TMP}" "${SECRET_ENV_FILE}"
 log_info "步骤 5/5：完成"
 echo "=============================================================="
 log_info "MySQL 集群节点安装完成：${NODE_NAME}（${NODE_IP}），角色：${NODE_ROLE}，server-id=${SERVER_ID}"
-log_info "实例：${MYSQL_VER_OUT:-MySQL}；配置：${CNF_DST}；数据：/var/lib/mysql"
+log_info "实例：${MYSQL_VER_OUT:-MySQL}（目标版本 ${MYSQL_VERSION}）；配置：${CNF_DST}；数据：/var/lib/mysql"
 log_info "服务：${SVC_NAME}（systemctl status ${SVC_NAME}）"
-log_info "复制/校验账号：repl@'%'（密码见 ${SECRET_ENV_FILE}）"
+if [ "${MYSQL_VERSION}" = "${MYSQL57_VER}" ]; then
+  log_info "复制/校验账号：repl@'%'（5.7 含 SUPER 权限，密码见 ${SECRET_ENV_FILE}；生产务必限制 3306 来源）"
+else
+  log_info "复制/校验账号：repl@'%'（密码见 ${SECRET_ENV_FILE}）"
+fi
 log_info "后续步骤："
 log_info "  1) 在其余两台节点执行相同安装命令（MYSQL_CLUSTER_NODES、密码三台一致）；"
 log_info "  2) 三台全部完成后，在任意一台执行建立复制：bash ${SCRIPT_DIR}/setup-replication.sh";

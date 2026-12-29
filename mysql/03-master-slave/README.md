@@ -1,7 +1,7 @@
 # MySQL 一主二从 GTID 复制（Docker 自动化）
 
 基于 docker compose 的一主二从方案：GTID 自动定位位点、ROW 格式 binlog、
-从库只读（read_only）+ 4 线程并行回放。**注意：不要在两个从库的 my.cnf 里开启 `super_read_only`**——实测它会阻断官方 mysql 镜像的首次初始化（8.0 实测复现；8.4 镜像仍建议保持同样规避）（`ERROR 1290`，root 密码设置失败），详见「已知问题」。
+从库只读（read_only）+ 4 线程并行回放。默认 **MySQL 8.4.13**，并支持 **MySQL 5.7.44 兼容分支**（叠加 `docker-compose.5.7.yml`，5.7 最终版，2023-10-31 已 EOL，仅用于存量系统兼容；`setup-replication.sh` 与 `manage.sh` 自动识别版本并切换复制语法）。**注意：不要在两个从库的 my.cnf 里开启 `super_read_only`**——实测它会阻断官方 mysql 镜像的首次初始化（8.0 实测复现；8.4 镜像仍建议保持同样规避）（`ERROR 1290`，root 密码设置失败），详见「已知问题」。
 
 > 安全提醒：`docker-compose.yml` 的 3 处 `MYSQL_ROOT_PASSWORD` 与
 > `.env` 中的 `ROOT_PASS`、`REPL_PASS`（被 `setup-replication.sh` / `verify.sh` / 上层 `manage.sh` 读取）默认均为 `ChangeMe_123`，上线前必须修改且 `ROOT_PASS` 保持与 compose 一致。
@@ -10,7 +10,7 @@
 
 - MySQL 官方下载页：`https://dev.mysql.com/downloads/mysql/`
 - MySQL 官方 Docker 镜像页：`https://hub.docker.com/_/mysql`
-- 本方案固定镜像：`mysql:8.4.13`（禁止 `latest`；官方多架构镜像，提供 `linux/amd64` 与 `linux/arm64` 变体，可用 `docker manifest inspect mysql:8.4.13` 确认）
+- 本方案固定镜像：`mysql:8.4.13`（默认）/ `mysql:5.7.44`（5.7.44 兼容分支）；禁止 `latest`；官方多架构镜像，可用 `docker manifest inspect mysql:8.4.13` / `docker manifest inspect mysql:5.7.44` 确认架构
 - 完整官方下载地址（含 Linux Generic `mysql-8.4.13-linux-glibc2.28-x86_64.tar.xz` 与 `...-aarch64.tar.xz`、YUM/APT 官方仓库地址）见 [`../README.md`](../README.md)「官方下载地址与架构支持」
 - 离线镜像准备：
 
@@ -60,7 +60,14 @@ docker images | grep '^mysql'        # 应存在 mysql 8.4.13
 bash setup-replication.sh
 # 3. 数据级核对（建库建表插数 -> 两从库行数比对）
 bash verify.sh
+
+# 5.7.44 兼容分支：叠加 docker-compose.5.7.yml 与 conf/5.7/*.my.cnf
+MYSQL_VERSION=5.7.44 bash setup-replication.sh
+bash verify.sh
+# 或通过统一入口：cd mysql && MYSQL_VERSION=5.7.44 ./manage.sh ms deploy
 ```
+
+> 若已用 `docker compose -f docker-compose.yml -f docker-compose.5.7.yml up -d` 手工启动 5.7 容器，直接执行 `bash setup-replication.sh` 也会按已有容器镜像自动识别 5.7 并使用对应语法。
 
 ## 验证命令
 
@@ -73,6 +80,21 @@ done
 # 期望：Replica_IO_Running: Yes / Replica_SQL_Running: Yes / Seconds_Behind_Source: 0
 ```
 
+5.7.44 兼容分支的复制状态查看：
+
+```bash
+docker exec mysql-slave1 mysql -uroot -p'密码' -e "SHOW SLAVE STATUS\G" \
+  | grep -E "Slave_IO_Running|Slave_SQL_Running|Seconds_Behind_Master"
+```
+
+### 5.7.44 兼容分支说明
+
+- 启动/停止需带两个 compose 文件：`docker compose -f docker-compose.yml -f docker-compose.5.7.yml up -d`（`manage.sh` 与 `setup-replication.sh` 在 `MYSQL_VERSION=5.7.44` 时自动处理）；
+- 5.7 配置位于 `conf/5.7/master.my.cnf`、`slave1.my.cnf`、`slave2.my.cnf`：主库使用 `expire_logs_days = 7`（不支持 `binlog_expire_logs_seconds`），从库使用 `slave_parallel_workers = 4` + `slave_parallel_type = LOGICAL_CLOCK`（不支持 `replica_parallel_workers`）；
+- 5.7 复制语法：`CHANGE MASTER TO ... MASTER_AUTO_POSITION=1` / `START SLAVE` / `SHOW SLAVE STATUS`，认证插件 `mysql_native_password`（无 `GET_SOURCE_PUBLIC_KEY`、无 `caching_sha2_password`、无 `SET PERSIST`）；`manage.sh ms switchover/failover` 已按版本自动切换；
+- 半同步插件 5.7 使用 `rpl_semi_sync_master` / `rpl_semi_sync_slave`（`semisync_master.so` / `semisync_slave.so`），见 `conf/5.7/*.my.cnf` 注释；
+- 5.7 与 8.4 数据卷不兼容，不支持原地升降级（`manage.sh upgrade` 会拒绝 5.7 相关升级）；5.7 已于 2023-10-31 EOL，仅用于存量系统兼容。
+
 ## 故障演练：主库宕机
 
 ```bash
@@ -84,7 +106,7 @@ docker exec mysql-slave1 mysql -uroot -p'密码' -e "SELECT COUNT(*) FROM db_rep
 手工提升从库为主（以 slave1 为例，实际应选择 `Seconds_Behind_Source=0`
 且 `Executed_Gtid_Set` 最新/最全的从库）：
 
-1. 确认已追平主库：`SHOW REPLICA STATUS\G` 中 `Seconds_Behind_Source=0`；
+1. 确认已追平主库：`SHOW REPLICA STATUS\G` 中 `Seconds_Behind_Source=0`（5.7 为 `SHOW SLAVE STATUS\G` 的 `Seconds_Behind_Master=0`）；
 2. 断开复制并解除只读：
 
 ```sql

@@ -26,7 +26,7 @@ middleware-deploy/
 ├── redis/                     # Redis：单机 / Docker / 主从+哨兵 / 3主3从 Cluster(Docker) / 05-cluster-binary(裸机3节点×2实例)
 ├── nginx/                     # Nginx：源码单机 / Docker / Keepalived 双机高可用
 ├── mqtt/                      # MQTT(EMQX)：裸机 / Docker / 3 节点集群(Docker) / 04-cluster-binary(裸机3节点)
-├── mysql/                     # MySQL 8.4 LTS：裸机 / Docker / 一主二从 GTID(Docker) / 04-cluster-binary(裸机一主二从)
+├── mysql/                     # MySQL 8.4 LTS（可选 MYSQL_VERSION=5.7.44 兼容分支）：裸机 / Docker / 一主二从 GTID(Docker) / 04-cluster-binary(裸机一主二从)
 ├── oracle/                    # Oracle：23ai Free 容器 / 19c 静默安装 / Data Guard 主备
 ├── memcached/                 # Memcached：裸机 / Docker / twemproxy 3 节点分片(Docker) / 04-cluster-binary(裸机3节点)
 ├── etcd/                      # etcd：裸机单机 / Docker 单机 / Docker 集群 / 裸机二进制集群
@@ -48,7 +48,7 @@ middleware-deploy/
 | Redis | `redis/01-standalone`（源码编译 8.12.2） | `redis/02-docker`（`redis:8.12.2`） | `redis/03-sentinel`（1主2从+3哨兵，自动故障转移）<br>`redis/04-cluster`（Docker 单机 6 容器 3主3从）<br>`redis/05-cluster-binary`（裸机 3 节点×2 实例，3主3从 16384 slots） | 主从热备 + 自动选主；Cluster 兼顾分片与高可用；裸机方案每台 2 实例、容忍 1 节点故障 |
 | Nginx | `nginx/01-standalone`（源码编译 1.30.9） | `nginx/02-docker`（`nginx:1.30.9-alpine`） | `nginx/03-ha-keepalived`（双机 Keepalived 主备 VIP，README 含双主变体） | VIP 秒级漂移，入口层无单点 |
 | MQTT (EMQX) | `mqtt/01-standalone`（官方软件源 5.8.9） | `mqtt/02-docker`（`emqx/emqx:5.8.9`） | `mqtt/03-cluster`（Docker 单机 3 节点静态集群）<br>`mqtt/04-cluster-binary`（裸机 3 节点静态集群，`node@IP` + 三节点 seeds） | 节点故障客户端重连其他节点，会话分布式 |
-| MySQL | `mysql/01-standalone`（MySQL 8.4 LTS 官方源 8.4.13；EL7 走 8.0 兼容分支） | `mysql/02-docker`（`mysql:8.4.13`） | `mysql/03-master-slave`（Docker 一主二从 GTID）<br>`mysql/04-cluster-binary`（裸机 3 台一主二从 GTID，`setup-replication.sh` 建复制） | 主库故障可提升从库；读写分离扩展路线见 README；裸机方案需人工/脚本切换 |
+| MySQL | `mysql/01-standalone`（MySQL 8.4 LTS 官方源 8.4.13；EL7 默认 8.0 兼容分支，`MYSQL_VERSION=5.7.44` 可装 5.7.44） | `mysql/02-docker`（`mysql:8.4.13`；`MYSQL_VERSION=5.7.44` 叠加 `docker-compose.5.7.yml` 用 `mysql:5.7.44`） | `mysql/03-master-slave`（Docker 一主二从 GTID，支持 5.7.44 覆盖）<br>`mysql/04-cluster-binary`（裸机 3 台一主二从 GTID，`setup-replication.sh` 建复制，支持 5.7.44） | 主库故障可提升从库；读写分离扩展路线见 README；裸机方案需人工/脚本切换 |
 | Oracle | `oracle/02-standalone`（19c 静默安装） | `oracle/01-docker`（23ai Free 免许可） | `oracle/03-dataguard`（Data Guard 物理备库 + DG Broker） | 主备同步/LGWR SYNC，支持 switchover/failover |
 | Memcached | `memcached/01-standalone`（系统源安装） | `memcached/02-docker`（`memcached:1.6.47-alpine`） | `memcached/03-cluster`（Docker 单机双 twemproxy + 3 后端 ketama 分片）<br>`memcached/04-cluster-binary`（裸机 3 台，每台 memcached + nutcracker 22121/22222） | 代理分片；无持久化，故障恢复靠重建缓存 |
 | etcd | `etcd/01-standalone`（二进制 v3.7.5，systemd） | `etcd/02-docker`（`quay.io/coreos/etcd:v3.7.5`） | `etcd/03-cluster`（Docker 3 节点 Raft 静态集群）<br>`etcd/04-cluster-binary`（裸机二进制 3 节点 Raft 集群，每台 1 节点 systemd） | Raft 多数派自动选主，停 1 节点仍可读写 |
@@ -68,6 +68,8 @@ bash common/install-docker.sh
 # 2) 进入任意中间件目录，按其 README 执行，例如：
 cd redis/04-cluster && bash create-cluster.sh    # 一键 3主3从
 cd mysql/03-master-slave && bash setup-replication.sh && bash verify.sh
+# MySQL 5.7.44 兼容分支（5.7 已 EOL，仅存量系统兼容；裸机仅 EL7 x86_64，Docker 形态架构以 manifest 为准）：
+# cd mysql/03-master-slave && MYSQL_VERSION=5.7.44 bash setup-replication.sh && bash verify.sh
 cd nginx/03-ha-keepalived && bash install-ha.sh master 192.168.10.100 eth0   # 主节点
 cd etcd/03-cluster && bash deploy.sh             # 一键 3 节点 etcd 集群
 cd minio/03-cluster && bash deploy.sh            # 一键 4 节点 MinIO 分布式集群
@@ -162,7 +164,7 @@ cd kibana && ./manage.sh docker deploy           # Docker Kibana 9.6（先启动
 ## 运维建议
 
 - **备份**：Redis 开 AOF（方案默认 everysec）；MySQL 定期 `mysqldump --single-transaction` 或 XtraBackup；Oracle 用 RMAN；Memcached 视为可丢失缓存不做备份。
-- **监控**：所有服务接入统一监控（Prometheus + 各 exporter / EMQX Dashboard / keepalived VIP 探测），告警关注主从延迟（MySQL `Seconds_Behind_Master`）、Redis `cluster_state`、VIP 归属。
+- **监控**：所有服务接入统一监控（Prometheus + 各 exporter / EMQX Dashboard / keepalived VIP 探测），告警关注主从延迟（MySQL `Seconds_Behind_Source`，5.7 为 `Seconds_Behind_Master`）、Redis `cluster_state`、VIP 归属。
 - **演练**：每个高可用方案目录内自带演练脚本（redis `failover-test.sh`、nginx 切换演练、oracle `switchover-test.sh`），投产前至少演练一次。
 
 ## 扩展路线

@@ -1,0 +1,51 @@
+# =============================================================================
+# 从库 1 配置（MySQL 5.7.44，挂载至 /etc/mysql/conf.d/slave1.my.cnf）
+# server-id 全集群唯一：master=1，slave1=2，slave2=3
+# 与 8.4 版差异：5.7 不支持 replica_parallel_workers，
+# 改用 slave_parallel_workers + slave_parallel_type = LOGICAL_CLOCK
+# 说明：read_only 不影响复制线程回放（复制线程在只读豁免清单内）；
+#       不要写 super_read_only = ON，会阻断镜像首次初始化（ERROR 1290）。
+# =============================================================================
+
+[mysqld]
+# ------------------------------ 复制核心 ------------------------------
+server-id                       = 2
+relay_log                       = relay-bin      # 中继日志前缀（IO 线程落盘、SQL 线程回放）
+read_only                       = ON             # 普通账号只读，防止误写从库
+# super_read_only 故意不在此处开启：会阻断镜像首次初始化
+relay_log_recovery              = ON             # 容器崩溃重启后自动重建 relay log，配合 GTID 自动补拉缺失事件
+
+# ------------------------------ GTID（与主库保持一致） ------------------------------
+gtid_mode                       = ON
+enforce_gtid_consistency        = ON
+
+# ------------------------------ 并行复制（5.7 写法） ------------------------------
+slave_parallel_workers          = 4              # SQL(applier) 线程并行回放，缓解主从延迟
+slave_parallel_type             = LOGICAL_CLOCK  # 基于组提交的并行回放（5.7 默认 DATABASE）
+
+# ------------------------------ 字符集 ------------------------------
+character-set-server            = utf8mb4
+collation-server                = utf8mb4_general_ci
+
+# ------------------------------ 连接与包 ------------------------------
+max_connections                 = 2000
+max_allowed_packet              = 64M
+
+# ------------------------------ 慢查询日志 ------------------------------
+slow_query_log                  = 1
+long_query_time                 = 2
+log_timestamps                  = SYSTEM
+
+# =============================================================================
+# 半同步复制从库侧（可选增强，默认保持异步；以下为开启方法，按需在本从库执行）
+# MySQL 5.7 使用 rpl_semi_sync_slave / semisync_slave.so 命名
+# -----------------------------------------------------------------------------
+#   INSTALL PLUGIN rpl_semi_sync_slave SONAME 'semisync_slave.so';
+#   SET GLOBAL rpl_semi_sync_slave_enabled = 1;
+#   STOP SLAVE IO_THREAD;                       -- 半同步需重启 IO 线程向主库注册
+#   START SLAVE IO_THREAD;
+#
+# 持久化：5.7 不支持 SET PERSIST，取消下两行注释写入本文件 [mysqld] 段并重启
+# plugin-load-add                = "semisync_slave.so"
+# rpl_semi_sync_slave_enabled    = 1
+# =============================================================================

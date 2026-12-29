@@ -9,6 +9,9 @@
 #      setup-replication.sh、verify.sh 共享同一份，改一处全量生效；
 #   2. switchover / failover / upgrade 为破坏性动作，默认需输入 yes 确认，-y 跳过；
 #   3. 动作开始打印 [INFO] ==> ...，成功完成打印 [OK] ...
+#   4. 版本选择：默认 MySQL 8.4.13；可设置 MYSQL_VERSION=5.7.44 使用 5.7 最终版兼容分支
+#      （2023-10-31 EOL）：docker/ms 自动叠加 docker-compose.5.7.yml 与 5.7 配置；
+#      single/cluster-binary 裸机仅 EL7 x86_64 官方 YUM 源支持，其他系统请用 Docker 形态。
 # =============================================================================
 set -euo pipefail
 
@@ -50,6 +53,17 @@ ok()   { echo "[OK] $*"; }
 warn() { echo "[WARN] $*"; }
 die()  { echo "[ERROR] $*"; exit 1; }
 
+# ------------------------- 版本选择（默认 8.4.13，可选 5.7.44 兼容分支） -------------------------
+MYSQL_VERSION_EXPLICIT=0
+[ -n "${MYSQL_VERSION:-}" ] && MYSQL_VERSION_EXPLICIT=1
+MYSQL_VERSION="${MYSQL_VERSION:-8.4.13}"
+case "${MYSQL_VERSION}" in
+  8.4|8.4.13) MYSQL_VERSION="8.4.13" ;;
+  5.7|5.7.44) MYSQL_VERSION="5.7.44" ;;
+  *) echo "[ERROR] 不支持的 MYSQL_VERSION：${MYSQL_VERSION}（仅支持 8.4.13 默认 / 5.7.44 兼容分支）"; exit 1 ;;
+esac
+export MYSQL_VERSION
+
 # 破坏性动作确认：ASSUME_YES=1（-y）跳过，否则必须输入 yes
 confirm_or_die() {
   if [ "${ASSUME_YES:-0}" -eq 1 ]; then return 0; fi
@@ -64,11 +78,20 @@ version_ge() {
   [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]
 }
 
-# 校验目标版本：格式合法 且 >= 8.0（8.0 存量实例可升级到 8.4 LTS；8.4 为当前 LTS）
+# 是否 5.7 系列版本
+is_57_ver() {
+  case "$1" in 5.7|5.7.*) return 0 ;; *) return 1 ;; esac
+}
+
+# 校验目标版本：5.7 仅支持 5.7.44（最终版/EOL）；其余需 >= 8.0
 validate_version() {
   local v="$1"
-  echo "${v}" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)*$' || die "版本格式非法：${v}（示例：8.4.13）"
-  version_ge "${v}" "8.0" || die "目标版本 ${v} 低于 8.0，拒绝执行（数据字典不兼容更低版本）"
+  echo "${v}" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)*$' || die "版本格式非法：${v}（示例：8.4.13 / 5.7.44）"
+  if is_57_ver "${v}"; then
+    [ "${v}" = "5.7.44" ] || die "5.7 兼容分支仅支持 5.7.44（当前：${v}）"
+    return 0
+  fi
+  version_ge "${v}" "8.0" || die "目标版本 ${v} 不受支持（仅支持 5.7.44 兼容分支或 >= 8.0，示例：8.4.13）"
 }
 
 # ------------------------- Docker / Compose 工具 -------------------------
@@ -97,29 +120,64 @@ mcq() { docker exec "$1" mysql -uroot -p"${ROOT_PASS}" -N -s -e "$2" 2>/dev/null
 # 取标量并去除所有空白（GTID 集合比较用）
 mcq_trim() { mcq "$1" "$2" | tr -d '[:space:]'; }
 
+# 容器是否为 MySQL 5.7（按 SELECT VERSION() 实时判断，容器不可达时返回非 0）
+is_57_node() {
+  local v
+  v="$(mcq_trim "$1" 'SELECT VERSION();' || true)"
+  is_57_ver "${v}"
+}
+
+# 已存在容器是否为 5.7 镜像（用于未显式指定 MYSQL_VERSION 时沿用已有版本，避免误重建为 8.4）
+existing_container_is_57() {
+  local img
+  img="$(docker inspect -f '{{.Config.Image}}' "$1" 2>/dev/null || true)"
+  case "${img}" in
+    *:5.7*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # 容器存活探测（mysqladmin ping）
 ping_node() {
   docker exec "$1" mysqladmin ping -h 127.0.0.1 -uroot -p"${ROOT_PASS}" 2>/dev/null | grep -q "alive"
 }
 
-# 从 SHOW REPLICA STATUS\G 输出中提取字段值
+# 从 SHOW REPLICA STATUS / SHOW SLAVE STATUS 输出中提取字段值
 field_of() { echo "$1" | awk -F': ' -v k="$2" '$0 ~ "^ *"k":" {print $2; exit}'; }
 
-# 容器的完整复制状态文本（容器不可达时输出空串）
+# 容器的完整复制状态文本（容器不可达时输出空串；5.7 用 SHOW SLAVE STATUS）
 replica_status_text() {
-  docker exec "$1" mysql -uroot -p"${ROOT_PASS}" -e "SHOW REPLICA STATUS\G" 2>/dev/null || true
+  if is_57_node "$1"; then
+    docker exec "$1" mysql -uroot -p"${ROOT_PASS}" -e "SHOW SLAVE STATUS\G" 2>/dev/null || true
+  else
+    docker exec "$1" mysql -uroot -p"${ROOT_PASS}" -e "SHOW REPLICA STATUS\G" 2>/dev/null || true
+  fi
 }
 
-# 是否配置过复制（状态输出中有 Replica_IO_Running 字段）
+# 是否配置过复制（状态输出中有 Replica_IO_Running 或 Slave_IO_Running 字段）
 is_replica_configured() {
-  replica_status_text "$1" | grep -q "Replica_IO_Running:"
+  replica_status_text "$1" | grep -Eq "Replica_IO_Running:|Slave_IO_Running:"
+}
+
+# 复制 IO/SQL 线程字段值（兼容 8.x Replica_* 与 5.7 Slave_*）
+replica_io_field() {
+  local st="$1" v
+  v="$(field_of "${st}" 'Replica_IO_Running')"
+  [ -n "${v}" ] || v="$(field_of "${st}" 'Slave_IO_Running')"
+  echo "${v}"
+}
+replica_sql_field() {
+  local st="$1" v
+  v="$(field_of "${st}" 'Replica_SQL_Running')"
+  [ -n "${v}" ] || v="$(field_of "${st}" 'Slave_SQL_Running')"
+  echo "${v}"
 }
 
 # IO/SQL 线程是否均为 Yes
 replica_running() {
   local st; st="$(replica_status_text "$1")"
-  [ "$(field_of "$st" 'Replica_IO_Running')" = "Yes" ] \
-    && [ "$(field_of "$st" 'Replica_SQL_Running')" = "Yes" ]
+  [ "$(replica_io_field "${st}")" = "Yes" ] \
+    && [ "$(replica_sql_field "${st}")" = "Yes" ]
 }
 
 # 复制延迟秒数（8.0.26+ 为 Seconds_Behind_Source，旧字段名兜底）
@@ -195,14 +253,20 @@ ms_detect_primary() {
 
 # 在指定节点幂等确保复制账号 repl@% 存在（CREATE USER IF NOT EXISTS + 授权）
 ensure_repl_account() {
-  step "确认 $1 上存在复制账号 repl@%（不存在则创建，幂等）"
-  mc "$1" "CREATE USER IF NOT EXISTS 'repl'@'%' IDENTIFIED WITH caching_sha2_password BY '${REPL_PASS}'; GRANT REPLICATION SLAVE ON *.* TO 'repl'@'%'; FLUSH PRIVILEGES;" \
+  local plugin="caching_sha2_password"
+  if is_57_node "$1"; then plugin="mysql_native_password"; fi
+  step "确认 $1 上存在复制账号 repl@%（不存在则创建，幂等；认证插件 ${plugin}）"
+  mc "$1" "CREATE USER IF NOT EXISTS 'repl'@'%' IDENTIFIED WITH ${plugin} BY '${REPL_PASS}'; GRANT REPLICATION SLAVE ON *.* TO 'repl'@'%'; FLUSH PRIVILEGES;" \
     || die "在 $1 上创建/授权复制账号 repl 失败"
 }
 
-# 生成「指向新主」的切换 SQL（容器网络内以容器名互访，端口 3306）
+# 生成「指向新主」的切换 SQL（容器网络内以容器名互访，端口 3306；5.7 使用旧语法）
 change_source_sql() {
-  echo "STOP REPLICA; CHANGE REPLICATION SOURCE TO SOURCE_HOST='$1', SOURCE_PORT=3306, SOURCE_USER='repl', SOURCE_PASSWORD='${REPL_PASS}', SOURCE_AUTO_POSITION=1, GET_SOURCE_PUBLIC_KEY=1; START REPLICA;"
+  if is_57_node "$1"; then
+    echo "STOP SLAVE; CHANGE MASTER TO MASTER_HOST='$1', MASTER_PORT=3306, MASTER_USER='repl', MASTER_PASSWORD='${REPL_PASS}', MASTER_AUTO_POSITION=1; START SLAVE;"
+  else
+    echo "STOP REPLICA; CHANGE REPLICATION SOURCE TO SOURCE_HOST='$1', SOURCE_PORT=3306, SOURCE_USER='repl', SOURCE_PASSWORD='${REPL_PASS}', SOURCE_AUTO_POSITION=1, GET_SOURCE_PUBLIC_KEY=1; START REPLICA;"
+  fi
 }
 
 # 打印当前拓扑与应用连接切换提示（$1 = 主库容器名）
@@ -249,9 +313,16 @@ usage() {
 
 全局参数：
   -y / --yes   跳过破坏性动作（switchover/failover/upgrade）的 yes 确认，便于自动化
+  MYSQL_VERSION=8.4.13|5.7.44
+               选择目标版本（默认 8.4.13）；5.7.44 为 5.7 最终版（2023-10-31 EOL）兼容分支：
+               docker/ms 自动叠加 docker-compose.5.7.yml 与 5.7 配置；single 仅 EL7 x86_64；
+               cluster-binary 透传 MYSQL_VERSION 给 install-mysql-node.sh（仅 EL7 x86_64）
 
 典型示例：
   ./manage.sh ms deploy                       # 一条命令部署一主二从并验证
+  MYSQL_VERSION=5.7.44 ./manage.sh ms deploy  # 以 MySQL 5.7.44 部署一主二从（Docker 镜像 mysql:5.7.44）
+  MYSQL_VERSION=5.7.44 ./manage.sh docker deploy  # 以 MySQL 5.7.44 部署 Docker 单机
+  MYSQL_VERSION=5.7.44 sudo ./manage.sh single deploy  # EL7 x86_64 裸机安装 5.7.44
   ./manage.sh ms status                       # 查看集群与复制状态
   ./manage.sh ms switchover                   # 计划内无损切换（默认提升 mysql-slave1）
   ./manage.sh ms switchover mysql-slave2 -y   # 指定目标从库并跳过确认
@@ -278,16 +349,26 @@ do_deploy() {
         warn "检测到本机已有运行中的 MySQL，跳过安装（可用 ./manage.sh single status 查看）"
         return 0
       fi
-      step "调用 01-standalone/install-mysql.sh 安装 MySQL 8.4 LTS（EL7/Ubuntu 20.04 自动走 8.0 兼容分支）"
+      step "调用 01-standalone/install-mysql.sh 安装 MySQL ${MYSQL_VERSION}（8.4.13 默认；5.7.44 仅 EL7 x86_64）"
       bash "${STANDALONE_DIR}/install-mysql.sh"
       ok "single 部署完成（安装脚本已输出连接信息）"
       ;;
     docker)
       require_docker
+      if [ "${MYSQL_VERSION_EXPLICIT}" -eq 0 ] && existing_container_is_57 mysql; then
+        MYSQL_VERSION="5.7.44"; export MYSQL_VERSION
+        warn "检测到已有 mysql 容器为 5.7 镜像，沿用 5.7.44 兼容配置（避免误重建为 8.4）"
+      fi
       # MySQL 8.x 会忽略全局可写(o+w)的配置文件，统一纠正为 644（详见 02-docker/README.md）
-      chmod 644 "${DOCKER_DIR}/conf/my.cnf" 2>/dev/null || true
-      step "启动 02-docker 单机容器（docker compose up -d）"
-      compose_in "${DOCKER_DIR}" up -d || die "docker compose up -d 失败，请检查 02-docker 环境"
+      chmod 644 "${DOCKER_DIR}/conf/my.cnf" "${DOCKER_DIR}/conf/my-5.7.cnf" 2>/dev/null || true
+      if [ "${MYSQL_VERSION}" = "5.7.44" ]; then
+        step "启动 02-docker 单机容器（MySQL 5.7.44，叠加 docker-compose.5.7.yml）"
+        compose_in "${DOCKER_DIR}" -f docker-compose.yml -f docker-compose.5.7.yml up -d \
+          || die "docker compose up -d 失败，请检查 02-docker 环境"
+      else
+        step "启动 02-docker 单机容器（docker compose up -d）"
+        compose_in "${DOCKER_DIR}" up -d || die "docker compose up -d 失败，请检查 02-docker 环境"
+      fi
       step "等待容器 mysql 变为 healthy（最多 300 秒）"
       local i st=""
       for i in $(seq 1 150); do
@@ -303,10 +384,20 @@ do_deploy() {
       ;;
     ms)
       require_docker
+      if [ "${MYSQL_VERSION_EXPLICIT}" -eq 0 ] && existing_container_is_57 mysql-master; then
+        MYSQL_VERSION="5.7.44"; export MYSQL_VERSION
+        warn "检测到已有 mysql-master 容器为 5.7 镜像，沿用 5.7.44 兼容配置（避免误重建为 8.4）"
+      fi
       # MySQL 8.x 会忽略全局可写(o+w)的配置文件，统一纠正为 644（详见 03-master-slave/README.md）
-      chmod 644 "${MS_DIR}"/conf/*.my.cnf 2>/dev/null || true
-      step "启动 03-master-slave 三容器（docker compose up -d）"
-      compose_in "${MS_DIR}" up -d || die "docker compose up -d 失败，请检查 03-master-slave 环境"
+      chmod 644 "${MS_DIR}"/conf/*.my.cnf "${MS_DIR}"/conf/5.7/*.my.cnf 2>/dev/null || true
+      if [ "${MYSQL_VERSION}" = "5.7.44" ]; then
+        step "启动 03-master-slave 三容器（MySQL 5.7.44，叠加 docker-compose.5.7.yml）"
+        compose_in "${MS_DIR}" -f docker-compose.yml -f docker-compose.5.7.yml up -d \
+          || die "docker compose up -d 失败，请检查 03-master-slave 环境"
+      else
+        step "启动 03-master-slave 三容器（docker compose up -d）"
+        compose_in "${MS_DIR}" up -d || die "docker compose up -d 失败，请检查 03-master-slave 环境"
+      fi
       step "等待三库 mysqladmin ping 就绪"
       local c
       for c in "${NODES[@]}"; do
@@ -316,8 +407,8 @@ do_deploy() {
       if replica_running mysql-slave1 && replica_running mysql-slave2; then
         log "两个从库复制均处于运行状态，跳过 setup-replication.sh"
       else
-        step "建立主从复制（bash setup-replication.sh）"
-        bash "${MS_DIR}/setup-replication.sh"
+        step "建立主从复制（bash setup-replication.sh，MYSQL_VERSION=${MYSQL_VERSION}）"
+        MYSQL_VERSION="${MYSQL_VERSION}" bash "${MS_DIR}/setup-replication.sh"
       fi
       step "执行数据级验证（bash verify.sh）"
       bash "${MS_DIR}/verify.sh"
@@ -374,15 +465,15 @@ do_status() {
         if [ "${c}" = "${DETECTED_PRIMARY:-}" ]; then continue; fi
         ping_node "${c}" || continue
         st="$(replica_status_text "${c}")"
-        if ! echo "${st}" | grep -q "Replica_IO_Running:"; then
+        if ! echo "${st}" | grep -Eq "Replica_IO_Running:|Slave_IO_Running:"; then
           echo "  [WARN] ${c}：可达但无复制配置（可能是尚未建立复制的新节点）"
           continue
         fi
-        io="$(field_of "${st}" 'Replica_IO_Running')"
-        sql="$(field_of "${st}" 'Replica_SQL_Running')"
+        io="$(replica_io_field "${st}")"
+        sql="$(replica_sql_field "${st}")"
         sbm="$(behind_of "${c}")"
         err="$(field_of "${st}" 'Last_SQL_Error')"
-        echo "  [REPLICA] ${c}  IO=${io}  SQL=${sql}  Seconds_Behind_Source=${sbm}  Last_SQL_Error=${err:-无}"
+        echo "  [REPLICA] ${c}  IO=${io}  SQL=${sql}  Seconds_Behind_Source/Master=${sbm}  Last_SQL_Error=${err:-无}"
         if [ "${io}" != "Yes" ] || [ "${sql}" != "Yes" ]; then
           echo "  [ERROR] ${c} 复制线程异常（IO/SQL 需均为 Yes）"
           fail=1
@@ -463,20 +554,32 @@ do_switchover() {
   log "${target} 已追平（Executed_Gtid_Set=${slave_gtid:-空}）"
 
   # ---- 3. 提升目标从库为新主 ----
-  step "提升 ${target} 为新主（STOP REPLICA; RESET REPLICA ALL; 解除只读）"
-  mc "${target}" "STOP REPLICA; RESET REPLICA ALL; SET GLOBAL super_read_only=OFF; SET GLOBAL read_only=OFF;" \
+  local promote_sql status_hint
+  if is_57_node "${target}"; then
+    promote_sql="STOP SLAVE; RESET SLAVE ALL; SET GLOBAL super_read_only=OFF; SET GLOBAL read_only=OFF;"
+    status_hint="SHOW SLAVE STATUS"
+  else
+    promote_sql="STOP REPLICA; RESET REPLICA ALL; SET GLOBAL super_read_only=OFF; SET GLOBAL read_only=OFF;"
+    status_hint="SHOW REPLICA STATUS"
+  fi
+  step "提升 ${target} 为新主（STOP REPLICA/SLAVE; RESET REPLICA/SLAVE ALL; 解除只读）"
+  mc "${target}" "${promote_sql}" \
     || die "提升 ${target} 失败，请人工检查"
   ensure_repl_account "${target}"
 
   # ---- 4. 旧主转为新主的从库（保持 super_read_only=ON，防止误写） ----
-  step "旧主 ${primary} 转为 ${target} 的从库（CHANGE REPLICATION SOURCE + START REPLICA）"
+  if is_57_node "${target}"; then
+    step "旧主 ${primary} 转为 ${target} 的从库（CHANGE MASTER TO + START SLAVE）"
+  else
+    step "旧主 ${primary} 转为 ${target} 的从库（CHANGE REPLICATION SOURCE + START REPLICA）"
+  fi
   mc "${primary}" "$(change_source_sql "${target}")" \
-    || die "旧主 ${primary} 挂接新主失败，请人工执行 SHOW REPLICA STATUS 排查"
+    || die "旧主 ${primary} 挂接新主失败，请人工执行 ${status_hint} 排查"
 
   # ---- 5. 另一从库同样指向新主 ----
   step "从库 ${other} 改指向新主 ${target}"
   mc "${other}" "$(change_source_sql "${target}")" \
-    || die "${other} 改指向失败，请人工执行 SHOW REPLICA STATUS 排查"
+    || die "${other} 改指向失败，请人工执行 ${status_hint} 排查"
 
   # ---- 6. 轮询验证两新从库（最多 60 秒） ----
   step "轮询验证两新从库复制线程 IO/SQL 均 Yes（最多 60 秒）"
@@ -493,7 +596,11 @@ do_switchover() {
 
   ok "无损切换完成：${primary} -> ${target}（GTID 已追平，无数据丢失）"
   print_topology "${target}"
-  warn "新主 ${target} 的 conf/*.my.cnf 仍含 read_only/super_read_only=ON，容器重启后会回到只读；如需持久化请在提升后执行 SET PERSIST super_read_only=OFF; SET PERSIST read_only=OFF; 或注释配置文件对应两行"
+  if is_57_node "${target}"; then
+    warn "新主 ${target} 的 conf/5.7/*.my.cnf 仍含 read_only=ON，容器重启后会回到只读；5.7 不支持 SET PERSIST，请在提升后执行 SET GLOBAL read_only=OFF; SET GLOBAL super_read_only=OFF; 并注释配置文件对应只读行"
+  else
+    warn "新主 ${target} 的 conf/*.my.cnf 仍含 read_only/super_read_only=ON，容器重启后会回到只读；如需持久化请在提升后执行 SET PERSIST super_read_only=OFF; SET PERSIST read_only=OFF; 或注释配置文件对应两行"
+  fi
   warn "旧主 ${primary} 以从库身份运行（super_read_only=ON 仅运行时生效），其 my.cnf 未含只读配置，重启后需重新设置只读"
 }
 
@@ -530,15 +637,19 @@ do_failover() {
   # 目标从库需有复制配置且 SQL 线程在回放（IO 线程因主库宕机可能是 Connecting，不强制）
   local st io sql
   st="$(replica_status_text "${target}")"
-  io="$(field_of "${st}" 'Replica_IO_Running')"
-  sql="$(field_of "${st}" 'Replica_SQL_Running')"
-  [ -n "${io}" ] || die "${target} 无复制配置（SHOW REPLICA STATUS 为空），不属于故障提升场景"
+  io="$(replica_io_field "${st}")"
+  sql="$(replica_sql_field "${st}")"
+  [ -n "${io}" ] || die "${target} 无复制配置（SHOW REPLICA/SLAVE STATUS 为空），不属于故障提升场景"
   [ "${sql}" = "Yes" ] || die "${target} 的 SQL 线程未运行（回放卡住），无法安全提升，请人工介入"
   confirm_or_die "ms failover：主库 ${old_master} 已宕，提升 ${target} 为新主（异步复制可能丢失宕机瞬间未传出的事务）"
 
   # ---- 目标从库：停 IO 线程，等回放完已收到的中继日志（最多 60 秒） ----
   step "停止 ${target} 的 IO 线程并等待回放完已收到的中继日志（最多 60 秒）"
-  mc "${target}" "STOP REPLICA IO_THREAD;" || die "停止 IO 线程失败"
+  if is_57_node "${target}"; then
+    mc "${target}" "STOP SLAVE IO_THREAD;" || die "停止 IO 线程失败"
+  else
+    mc "${target}" "STOP REPLICA IO_THREAD;" || die "停止 IO 线程失败"
+  fi
   local drained=0 i prev="" cur sbm
   for i in $(seq 1 30); do
     cur="$(gtid_of "${target}")"
@@ -565,9 +676,14 @@ do_failover() {
   fi
 
   # ---- 提升为新主 ----
-  step "提升 ${target} 为新主（STOP REPLICA; RESET REPLICA ALL; 解除只读）"
-  mc "${target}" "STOP REPLICA; RESET REPLICA ALL; SET GLOBAL super_read_only=OFF; SET GLOBAL read_only=OFF;" \
-    || die "提升 ${target} 失败，请人工检查"
+  step "提升 ${target} 为新主（STOP REPLICA/SLAVE; RESET REPLICA/SLAVE ALL; 解除只读）"
+  if is_57_node "${target}"; then
+    mc "${target}" "STOP SLAVE; RESET SLAVE ALL; SET GLOBAL super_read_only=OFF; SET GLOBAL read_only=OFF;" \
+      || die "提升 ${target} 失败，请人工检查"
+  else
+    mc "${target}" "STOP REPLICA; RESET REPLICA ALL; SET GLOBAL super_read_only=OFF; SET GLOBAL read_only=OFF;" \
+      || die "提升 ${target} 失败，请人工检查"
+  fi
   ensure_repl_account "${target}"
 
   # ---- 其余在线从库改指向新主 ----
@@ -581,6 +697,8 @@ do_failover() {
     else
       warn "${other} 复制线程 60 秒内未就绪，请执行 ./manage.sh ms status 排查"
     fi
+  elif is_57_node "${target}"; then
+    warn "另一从库 ${other} 不可达，本次仅完成提升，其恢复后需人工执行 CHANGE MASTER TO 指向 ${target}"
   else
     warn "另一从库 ${other} 不可达，本次仅完成提升，其恢复后需人工执行 CHANGE REPLICATION SOURCE 指向 ${target}"
   fi
@@ -588,7 +706,22 @@ do_failover() {
   ok "故障提升完成：新主 = ${target}（宿主机端口 $(host_port "${target}")）"
   print_topology "${target}"
   warn "原主库 ${old_master} 恢复后不要直接接管（避免双写），请按以下步骤以从库身份回归："
-  cat <<EOF
+  if is_57_node "${target}"; then
+    cat <<EOF
+  1) docker start ${old_master}
+  2) 等待其就绪后执行（占位符请替换为实际密码）：
+     docker exec ${old_master} mysql -uroot -p'<ROOT_PASS>' -e "
+       STOP SLAVE;
+       CHANGE MASTER TO MASTER_HOST='${target}', MASTER_PORT=3306,
+         MASTER_USER='repl', MASTER_PASSWORD='<REPL_PASS>',
+         MASTER_AUTO_POSITION=1;
+       START SLAVE;
+       SET GLOBAL super_read_only=ON;"
+  3) 若 ${old_master} 的 GTID 比新主多出事务（宕机前存在未复制出去的提交），
+     不能直接挂接，需以新主备份重建，详见 03-master-slave/README.md「故障演练」
+EOF
+  else
+    cat <<EOF
   1) docker start ${old_master}
   2) 等待其就绪后执行（占位符请替换为实际密码）：
      docker exec ${old_master} mysql -uroot -p'<ROOT_PASS>' -e "
@@ -600,6 +733,7 @@ do_failover() {
   3) 若 ${old_master} 的 GTID 比新主多出事务（宕机前存在未复制出去的提交），
      不能直接挂接，需以新主备份重建，详见 03-master-slave/README.md「故障演练」
 EOF
+  fi
 }
 
 # =============================================================================
@@ -619,6 +753,32 @@ do_upgrade() {
 # ---- single：只打印操作步骤，不自动执行（裸机升级风险高） ----
 upgrade_single() {
   local ver="$1"
+  if [ "${ver}" = "5.7.44" ]; then
+    step "裸机形态不自动执行安装/升级，以下为 MySQL 5.7.44（5.7 兼容分支，已 EOL）操作步骤"
+    cat <<'EOF'
+  1) 升级/切换前务必备份：
+     ./manage.sh single backup [目录]
+     或 mysqldump -uroot -p --single-transaction --all-databases > /path/backup.sql
+  2) EL7 x86_64 安装 5.7.44（官方 YUM 源，5.7 最终版）：
+     yum remove -y mysql80-community-release mysql84-community-release
+     yum install -y https://dev.mysql.com/get/mysql57-community-release-el7-11.noarch.rpm
+     yum install -y mysql-community-server-5.7.44
+     其他系统：请使用 Docker 形态（MYSQL_VERSION=5.7.44 ./manage.sh docker deploy）
+     或按 01-standalone/README.md 手工部署官方 Generic 包（x86_64）
+  3) 配置差异（本方案安装脚本已自动改写）：
+     - binlog_expire_logs_seconds -> expire_logs_days = 7
+     - 5.7 认证插件默认 mysql_native_password（不支持 caching_sha2_password）
+     - 5.7 复制语法：CHANGE MASTER TO / START SLAVE / SHOW SLAVE STATUS
+  4) 升级限制：
+     - 5.7.44 是 5.7 最终版，已无后续安全更新；
+     - 不支持 5.7 -> 8.4 直接原地升级，需经 8.0 中转或备份导入新版本实例；
+     - MySQL 不支持降级，5.7 与 8.x 数据目录不兼容
+  5) 验证：mysql -uroot -p -e "SELECT VERSION();" 并检查错误日志
+     CentOS：tail -f /var/log/mysqld.log
+EOF
+    ok "single 5.7.44 操作步骤已输出（未做任何变更）"
+    return 0
+  fi
   step "裸机形态不自动执行升级（风险高），以下为目标版本 ${ver} 的操作步骤"
   cat <<'EOF'
   1) 升级前务必备份：
@@ -638,6 +798,8 @@ upgrade_single() {
        mysql_native_password、移除 SHOW MASTER STATUS / START SLAVE 等旧语法；
        官方自 8.4.11 起不再支持 EL7，EL7 请保持 8.0 兼容分支并优先升级操作系统
      - MySQL 不支持降级：升级后无法回退到低版本（只能靠备份恢复）
+     - 5.7 兼容分支（MYSQL_VERSION=5.7.44）：仅 EL7 x86_64 官方源可装，且不支持
+       5.7 -> 8.4 直接原地升级（需经 8.0 中转或备份导入新实例）
   5) 验证：mysql -uroot -p -e "SELECT VERSION();" 并检查错误日志
      CentOS：tail -f /var/log/mysqld.log   Ubuntu：journalctl -u mysql -e
 EOF
@@ -659,6 +821,12 @@ upgrade_docker() {
   fi
   [ -n "${cur}" ] || cur="$(sed -n 's|.*image: mysql:\([0-9.]*\).*|\1|p' "${compose_file}" | head -n1)"
   step "当前版本 ${cur:-未知} -> 目标版本 ${ver}"
+  if is_57_ver "${ver}"; then
+    die "5.7.44 请使用 MYSQL_VERSION=5.7.44 ./manage.sh docker deploy 部署（叠加 docker-compose.5.7.yml 与 conf/my-5.7.cnf）；不支持从 8.4 原地升级/降级到 5.7.44"
+  fi
+  if is_57_ver "${cur}"; then
+    die "当前实例为 5.7（${cur}，已 EOL），不支持原地升级到 ${ver}：MySQL 不支持 5.7 -> 8.4 直接原地升级，需经 8.0 中转或备份导入新版本实例"
+  fi
   if [ -n "${cur}" ] && [ "${cur}" != "${ver}" ]; then
     version_ge "${cur}" "${ver}" && die "拒绝降级：当前 ${cur} 高于目标 ${ver}（MySQL 不支持降级）"
   elif [ "${cur}" = "${ver}" ]; then
@@ -725,6 +893,12 @@ upgrade_ms() {
   done
   local cur; cur="$(mcq_trim "${primary}" 'SELECT VERSION();')"
   step "当前主库版本 ${cur} -> 目标版本 ${ver}"
+  if is_57_ver "${ver}"; then
+    die "5.7.44 请使用 MYSQL_VERSION=5.7.44 ./manage.sh ms deploy 部署（叠加 docker-compose.5.7.yml 与 conf/5.7/*.my.cnf）；不支持从 8.4 原地升级/降级到 5.7.44"
+  fi
+  if is_57_ver "${cur}"; then
+    die "当前集群为 5.7（${cur}，已 EOL），不支持原地升级到 ${ver}：MySQL 不支持 5.7 -> 8.4 直接原地升级，需经 8.0 中转或备份导入新版本实例"
+  fi
   if [ "${cur}" != "${ver}" ]; then
     version_ge "${cur}" "${ver}" && die "拒绝降级：当前 ${cur} 高于目标 ${ver}（MySQL 不支持降级）"
   else

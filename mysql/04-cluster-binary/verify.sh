@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # =============================================================================
-# MySQL 8.4 LTS 裸机二进制一主二从 GTID 复制验证脚本
+# MySQL 裸机二进制一主二从 GTID 复制验证脚本（8.4 LTS / 5.7.44 通用）
 #
 # 验证内容：
 #   1. 三节点 repl 账号可连接；server_id=1/2/3、gtid_mode=ON、log_bin=1、
 #      master read_only=0、slave read_only=1
-#   2. 两个从节点 Replica_IO_Running/Replica_SQL_Running 均为 Yes、
-#      Source_Host 指向主节点 IP、Auto_Position=1
+#   2. 两个从节点 IO/SQL 线程均为 Yes、复制源指向主节点 IP、Auto_Position=1
+#      （8.x 使用 SHOW REPLICA STATUS 字段 Replica_*/Source_Host；
+#       5.7 使用 SHOW SLAVE STATUS 字段 Slave_*/Master_Host）
 #   3. 主节点创建 db_repl_test.t_cluster_verify 并插入唯一标记行
 #   4. 等待并核对两个从节点均出现该标记行（GTID 复制数据一致）
 #
@@ -44,8 +45,14 @@ SAVED_NODES="${MYSQL_CLUSTER_NODES:-}"
 SAVED_PORT="${MYSQL_PORT:-}"
 SAVED_REPL="${MYSQL_REPL_PASS:-}"
 if [ -f "${CLUSTER_ENV_FILE}" ]; then
-  # shellcheck disable=SC1090
-  . "${CLUSTER_ENV_FILE}"
+  # 按白名单逐行读取，兼容旧版 cluster.env 中未加引号的完整版本串（含空格/括号）
+  for _k in MYSQL_CLUSTER_NODES MYSQL_NODE_NAME MYSQL_NODE_IP MYSQL_NODE_ROLE MYSQL_SERVER_ID \
+            MYSQL_PORT MYSQL_MASTER_NAME MYSQL_MASTER_IP MYSQL_MAJOR MYSQL_SERVER_VERSION \
+            MYSQL_VERSION MYSQL_SERVICE MYSQL_CONFIG MYSQL_LOG_ERROR; do
+    _v="$(env_val "${_k}" "${CLUSTER_ENV_FILE}")"
+    if [ -n "${_v}" ]; then printf -v "${_k}" '%s' "${_v}"; fi
+  done
+  unset _k _v
 fi
 if [ -f "${SECRET_ENV_FILE}" ]; then
   file_pass="$(env_val MYSQL_REPL_PASS "${SECRET_ENV_FILE}")"
@@ -57,6 +64,30 @@ MYSQL_CLUSTER_NODES="${MYSQL_CLUSTER_NODES:-}"
 MYSQL_PORT="${MYSQL_PORT:-3306}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-60}"
 [ -n "${MYSQL_REPL_PASS:-}" ] || fail "未获取到 MYSQL_REPL_PASS；请设置环境变量或确认 ${SECRET_ENV_FILE} 存在"
+
+# 版本分支：优先使用安装脚本写入的 MYSQL_MAJOR（5.7 / 8.4），兼容旧版 cluster.env
+MYSQL_MAJOR="${MYSQL_MAJOR:-}"
+if [ -z "${MYSQL_MAJOR}" ]; then
+  case "${MYSQL_SERVER_VERSION:-${MYSQL_VERSION:-}}" in
+    5.7*) MYSQL_MAJOR="5.7" ;;
+    *) MYSQL_MAJOR="8.4" ;;
+  esac
+fi
+IS_57=0
+if [ "${MYSQL_MAJOR}" = "5.7" ]; then
+  IS_57=1
+  SHOW_SQL='SHOW SLAVE STATUS\G'
+  FIELD_IO='Slave_IO_Running'
+  FIELD_SQL='Slave_SQL_Running'
+  FIELD_HOST='Master_Host'
+  FIELD_BEHIND='Seconds_Behind_Master'
+else
+  SHOW_SQL='SHOW REPLICA STATUS\G'
+  FIELD_IO='Replica_IO_Running'
+  FIELD_SQL='Replica_SQL_Running'
+  FIELD_HOST='Source_Host'
+  FIELD_BEHIND='Seconds_Behind_Source'
+fi
 
 IFS=',' read -r -a RAW_ITEMS <<< "${MYSQL_CLUSTER_NODES// /}"
 [ "${#RAW_ITEMS[@]}" -eq 3 ] || fail "MYSQL_CLUSTER_NODES 需包含恰好 3 个节点：${MYSQL_CLUSTER_NODES}"
@@ -71,10 +102,16 @@ MASTER_IP="${NODE_IPS[0]}"
 
 sql_repl() {
   local ip="$1"; shift
-  "${MYSQL_BIN}" -h "${ip}" -P "${MYSQL_PORT}" -u"${MYSQL_REPL_USER}" -p"${MYSQL_REPL_PASS}" \
-    --get-server-public-key --connect-timeout=10 --default-character-set=utf8mb4 "$@"
+  local args=(-h "${ip}" -P "${MYSQL_PORT}" -u"${MYSQL_REPL_USER}" -p"${MYSQL_REPL_PASS}" \
+    --connect-timeout=10 --default-character-set=utf8mb4)
+  # 5.7 客户端不支持 --get-server-public-key（且默认认证插件为 mysql_native_password）
+  if [ "${IS_57}" -ne 1 ]; then
+    args+=(--get-server-public-key)
+  fi
+  "${MYSQL_BIN}" "${args[@]}" "$@"
 }
 
+info "版本分支：MySQL ${MYSQL_MAJOR}（${MYSQL_SERVER_VERSION:-${MYSQL_VERSION:-未知}}）"
 info "1/5 检查三节点连通性与 GTID/server-id/read_only 配置"
 for i in 0 1 2; do
   row="$(sql_repl "${NODE_IPS[$i]}" -N -s -e "SELECT @@server_id, @@gtid_mode, @@read_only, @@log_bin;" 2>/dev/null)" \
@@ -99,16 +136,16 @@ ok "三节点基础配置正确"
 info "2/5 校验两个从节点复制线程状态"
 for idx in 1 2; do
   sip="${NODE_IPS[$idx]}"; sname="${NODE_NAMES[$idx]}"
-  st="$(sql_repl "${sip}" -e "SHOW REPLICA STATUS\\G" 2>/dev/null || true)"
-  io="$(field_of "${st}" 'Replica_IO_Running')"
-  sq="$(field_of "${st}" 'Replica_SQL_Running')"
-  host="$(field_of "${st}" 'Source_Host')"
+  st="$(sql_repl "${sip}" -e "${SHOW_SQL}" 2>/dev/null || true)"
+  io="$(field_of "${st}" "${FIELD_IO}")"
+  sq="$(field_of "${st}" "${FIELD_SQL}")"
+  host="$(field_of "${st}" "${FIELD_HOST}")"
   auto="$(field_of "${st}" 'Auto_Position')"
-  [ "${io}" = "Yes" ] || fail "${sname} Replica_IO_Running=${io:-空}，期望 Yes（Last_IO_Error=$(field_of "${st}" 'Last_IO_Error')）"
-  [ "${sq}" = "Yes" ] || fail "${sname} Replica_SQL_Running=${sq:-空}，期望 Yes（Last_SQL_Error=$(field_of "${st}" 'Last_SQL_Error')）"
-  [ "${host}" = "${MASTER_IP}" ] || fail "${sname} Source_Host=${host:-空}，期望主节点 ${MASTER_IP}"
+  [ "${io}" = "Yes" ] || fail "${sname} ${FIELD_IO}=${io:-空}，期望 Yes（Last_IO_Error=$(field_of "${st}" 'Last_IO_Error')）"
+  [ "${sq}" = "Yes" ] || fail "${sname} ${FIELD_SQL}=${sq:-空}，期望 Yes（Last_SQL_Error=$(field_of "${st}" 'Last_SQL_Error')）"
+  [ "${host}" = "${MASTER_IP}" ] || fail "${sname} ${FIELD_HOST}=${host:-空}，期望主节点 ${MASTER_IP}"
   [ "${auto}" = "1" ] || fail "${sname} Auto_Position=${auto:-空}，期望 1（GTID 自动定位）"
-  info "${sname} -> ${MASTER_IP}: IO=${io}, SQL=${sq}, Auto_Position=${auto}, Seconds_Behind_Source=$(field_of "${st}" 'Seconds_Behind_Source')"
+  info "${sname} -> ${MASTER_IP}: IO=${io}, SQL=${sq}, Auto_Position=${auto}, ${FIELD_BEHIND}=$(field_of "${st}" "${FIELD_BEHIND}")"
 done
 ok "两个从节点复制线程均正常"
 
@@ -147,4 +184,4 @@ done
 ok "两个从节点均已复制测试数据"
 
 info "5/5 验证结果汇总"
-ok "MySQL 裸机二进制一主二从 GTID 集群验证通过（三节点 repl 连通 / server_id 1-2-3 / GTID ON / 主写 0 / 从读 1 / 两从 IO+SQL=Yes / Auto_Position=1 / 测试行同步一致 token=${TOKEN}）"
+ok "MySQL ${MYSQL_MAJOR} 裸机二进制一主二从 GTID 集群验证通过（三节点 repl 连通 / server_id 1-2-3 / GTID ON / 主写 0 / 从读 1 / 两从 IO+SQL=Yes / Auto_Position=1 / 测试行同步一致 token=${TOKEN}）"

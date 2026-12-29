@@ -1,0 +1,29 @@
+# =============================================================================
+# MySQL 5.7.44 一主二从兼容覆盖文件（与 docker-compose.yml 叠加使用，Compose V2）
+# 用法：docker compose -f docker-compose.yml -f docker-compose.5.7.yml up -d
+#      或：MYSQL_VERSION=5.7.44 bash setup-replication.sh
+#      或：MYSQL_VERSION=5.7.44 ../manage.sh ms deploy
+# 说明：
+#   - 镜像固定 mysql:5.7.44（5.7 最终版，2023-10-31 已 EOL，仅用于存量系统兼容）；
+#   - 5.7 不支持 binlog_expire_logs_seconds / replica_parallel_workers，
+#     覆盖为 conf/5.7/*.my.cnf（expire_logs_days / slave_parallel_workers）；
+#   - 复制语法由 setup-replication.sh 与 manage.sh 自动识别版本并切换为
+#     CHANGE MASTER TO / START SLAVE / SHOW SLAVE STATUS；
+#   - 5.7 与 8.4 数据目录不兼容，切换版本前必须备份并重建数据卷，不支持原地升降级。
+# =============================================================================
+services:
+  mysql-master:
+    image: mysql:5.7.44
+    volumes:
+      # 同一容器挂载目标由覆盖文件替换基础文件的 ./conf/master.my.cnf
+      - ./conf/5.7/master.my.cnf:/etc/mysql/conf.d/master.my.cnf:ro
+
+  mysql-slave1:
+    image: mysql:5.7.44
+    volumes:
+      - ./conf/5.7/slave1.my.cnf:/etc/mysql/conf.d/slave1.my.cnf:ro
+
+  mysql-slave2:
+    image: mysql:5.7.44
+    volumes:
+      - ./conf/5.7/slave2.my.cnf:/etc/mysql/conf.d/slave2.my.cnf:ro

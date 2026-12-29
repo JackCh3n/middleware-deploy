@@ -1,6 +1,7 @@
 # =============================================================================
 # MySQL 8.4 LTS 一主二从 GTID 复制（Compose V2 写法，无 version 字段）
 # 宿主机端口：master 3306 / slave1 3307 / slave2 3308
+# 5.7.44 兼容版本：叠加 docker-compose.5.7.yml（见该文件与 README）
 # 安全提醒：3 处 MYSQL_ROOT_PASSWORD 必须修改，且与 setup-replication.sh、
 #           verify.sh 顶部的 ROOT_PASS 保持一致
 # 一键搭建：bash setup-replication.sh -> bash verify.sh

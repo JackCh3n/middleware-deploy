@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# MySQL 裸机二进制一主二从 GTID 复制搭建脚本
+# MySQL 裸机二进制一主二从 GTID 复制搭建脚本（8.4 LTS / 5.7.44 通用）
 # 三台节点全部安装完成后，在任意一台节点以 root 执行一次：
 #   bash setup-replication.sh
 # 或：./manage.sh cluster-binary setup
@@ -8,8 +8,9 @@
 # 说明：
 #   - 节点列表第 1 个节点（mysql1）为 master，其余两台为 slave；
 #   - 使用 repl@'%' 账号（密码来自 /etc/mysql/cluster-secret.env）远程连接三节点：
-#     在 slave 上执行 CHANGE REPLICATION SOURCE（GTID 自动定位）并 START REPLICA；
-#   - 等待两个 slave 的 Replica_IO_Running / Replica_SQL_Running 均为 Yes。
+#     8.x 使用 CHANGE REPLICATION SOURCE / START REPLICA / SHOW REPLICA STATUS；
+#     5.7 使用 CHANGE MASTER TO / START SLAVE / SHOW SLAVE STATUS（由 cluster.env 的 MYSQL_MAJOR 自动识别）；
+#   - 等待两个 slave 的 IO/SQL 线程均为 Yes。
 # =============================================================================
 set -euo pipefail
 
@@ -39,8 +40,14 @@ SAVED_NODES="${MYSQL_CLUSTER_NODES:-}"
 SAVED_PORT="${MYSQL_PORT:-}"
 SAVED_REPL="${MYSQL_REPL_PASS:-}"
 if [ -f "${CLUSTER_ENV_FILE}" ]; then
-  # shellcheck disable=SC1090
-  . "${CLUSTER_ENV_FILE}"
+  # 按白名单逐行读取，兼容旧版 cluster.env 中未加引号的完整版本串（含空格/括号）
+  for _k in MYSQL_CLUSTER_NODES MYSQL_NODE_NAME MYSQL_NODE_IP MYSQL_NODE_ROLE MYSQL_SERVER_ID \
+            MYSQL_PORT MYSQL_MASTER_NAME MYSQL_MASTER_IP MYSQL_MAJOR MYSQL_SERVER_VERSION \
+            MYSQL_VERSION MYSQL_SERVICE MYSQL_CONFIG MYSQL_LOG_ERROR; do
+    _v="$(env_val "${_k}" "${CLUSTER_ENV_FILE}")"
+    if [ -n "${_v}" ]; then printf -v "${_k}" '%s' "${_v}"; fi
+  done
+  unset _k _v
 fi
 if [ -f "${SECRET_ENV_FILE}" ]; then
   file_pass="$(env_val MYSQL_REPL_PASS "${SECRET_ENV_FILE}")"
@@ -51,6 +58,32 @@ fi
 MYSQL_CLUSTER_NODES="${MYSQL_CLUSTER_NODES:-}"
 MYSQL_PORT="${MYSQL_PORT:-3306}"
 [ -n "${MYSQL_REPL_PASS:-}" ] || fail "未获取到 MYSQL_REPL_PASS；请设置环境变量或确认 ${SECRET_ENV_FILE} 存在"
+
+# 版本分支：优先使用安装脚本写入的 MYSQL_MAJOR（5.7 / 8.4），兼容旧版 cluster.env
+MYSQL_MAJOR="${MYSQL_MAJOR:-}"
+if [ -z "${MYSQL_MAJOR}" ]; then
+  case "${MYSQL_SERVER_VERSION:-${MYSQL_VERSION:-}}" in
+    5.7*) MYSQL_MAJOR="5.7" ;;
+    *) MYSQL_MAJOR="8.4" ;;
+  esac
+fi
+IS_57=0
+if [ "${MYSQL_MAJOR}" = "5.7" ]; then
+  IS_57=1
+  SHOW_SQL='SHOW SLAVE STATUS\G'
+  FIELD_IO='Slave_IO_Running'
+  FIELD_SQL='Slave_SQL_Running'
+  FIELD_HOST='Master_Host'
+  FIELD_BEHIND='Seconds_Behind_Master'
+  RESET_HINT='STOP SLAVE; RESET SLAVE ALL;'
+else
+  SHOW_SQL='SHOW REPLICA STATUS\G'
+  FIELD_IO='Replica_IO_Running'
+  FIELD_SQL='Replica_SQL_Running'
+  FIELD_HOST='Source_Host'
+  FIELD_BEHIND='Seconds_Behind_Source'
+  RESET_HINT='STOP REPLICA; RESET REPLICA ALL;'
+fi
 
 IFS=',' read -r -a RAW_ITEMS <<< "${MYSQL_CLUSTER_NODES// /}"
 [ "${#RAW_ITEMS[@]}" -eq 3 ] || fail "MYSQL_CLUSTER_NODES 需包含恰好 3 个节点：${MYSQL_CLUSTER_NODES}"
@@ -65,10 +98,16 @@ MASTER_NAME="${NODE_NAMES[0]}"; MASTER_IP="${NODE_IPS[0]}"
 
 sql_repl() {  # $1=IP 其余为 mysql 参数（通过 repl@'%' 远程连接）
   local ip="$1"; shift
-  "${MYSQL_BIN}" -h "${ip}" -P "${MYSQL_PORT}" -u"${MYSQL_REPL_USER}" -p"${MYSQL_REPL_PASS}" \
-    --get-server-public-key --connect-timeout=10 --default-character-set=utf8mb4 "$@"
+  local args=(-h "${ip}" -P "${MYSQL_PORT}" -u"${MYSQL_REPL_USER}" -p"${MYSQL_REPL_PASS}" \
+    --connect-timeout=10 --default-character-set=utf8mb4)
+  # 5.7 客户端不支持 --get-server-public-key（且默认认证插件为 mysql_native_password）
+  if [ "${IS_57}" -ne 1 ]; then
+    args+=(--get-server-public-key)
+  fi
+  "${MYSQL_BIN}" "${args[@]}" "$@"
 }
 
+info "版本分支：MySQL ${MYSQL_MAJOR}（${MYSQL_SERVER_VERSION:-${MYSQL_VERSION:-未知}}）"
 info "1/4 检查三节点 repl 账号连通性"
 for i in 0 1 2; do
   sql_repl "${NODE_IPS[$i]}" -N -s -e "SELECT 1" >/dev/null 2>&1 \
@@ -98,19 +137,31 @@ for i in 0 1 2; do
 done
 ok "三节点复制基础配置正确"
 
-info "3/4 配置两个从节点 CHANGE REPLICATION SOURCE 并启动复制"
+info "3/4 配置两个从节点复制并启动（GTID 自动定位）"
 for idx in 1 2; do
   sip="${NODE_IPS[$idx]}"; sname="${NODE_NAMES[$idx]}"
-  cur="$(sql_repl "${sip}" -e "SHOW REPLICA STATUS\\G" 2>/dev/null || true)"
-  cur_io="$(field_of "${cur}" 'Replica_IO_Running')"
-  cur_sql="$(field_of "${cur}" 'Replica_SQL_Running')"
-  cur_host="$(field_of "${cur}" 'Source_Host')"
+  cur="$(sql_repl "${sip}" -e "${SHOW_SQL}" 2>/dev/null || true)"
+  cur_io="$(field_of "${cur}" "${FIELD_IO}")"
+  cur_sql="$(field_of "${cur}" "${FIELD_SQL}")"
+  cur_host="$(field_of "${cur}" "${FIELD_HOST}")"
   if [ "${cur_io}" = "Yes" ] && [ "${cur_sql}" = "Yes" ] && [ "${cur_host}" = "${MASTER_IP}" ]; then
-    info "${sname} 复制已处于运行状态（Source_Host=${MASTER_IP}），跳过重建"
+    info "${sname} 复制已处于运行状态（${FIELD_HOST}=${MASTER_IP}），跳过重建"
     continue
   fi
   info "${sname} -> ${MASTER_NAME}（${MASTER_IP}:${MYSQL_PORT}）：配置 GTID 自动定位复制..."
-  sql_repl "${sip}" -e "
+  if [ "${IS_57}" -eq 1 ]; then
+    sql_repl "${sip}" -e "
+STOP SLAVE;
+RESET SLAVE ALL;
+CHANGE MASTER TO
+  MASTER_HOST='${MASTER_IP}',
+  MASTER_PORT=${MYSQL_PORT},
+  MASTER_USER='${MYSQL_REPL_USER}',
+  MASTER_PASSWORD='${MYSQL_REPL_PASS}',
+  MASTER_AUTO_POSITION=1;
+START SLAVE;" || fail "${sname} 配置复制失败"
+  else
+    sql_repl "${sip}" -e "
 STOP REPLICA;
 RESET REPLICA ALL;
 CHANGE REPLICATION SOURCE TO
@@ -121,6 +172,7 @@ CHANGE REPLICATION SOURCE TO
   SOURCE_AUTO_POSITION=1,
   GET_SOURCE_PUBLIC_KEY=1;
 START REPLICA;" || fail "${sname} 配置复制失败"
+  fi
 done
 ok "两个从节点复制命令已下发"
 
@@ -130,9 +182,9 @@ while :; do
   ALL_OK=1
   for idx in 1 2; do
     sip="${NODE_IPS[$idx]}"
-    st="$(sql_repl "${sip}" -e "SHOW REPLICA STATUS\\G" 2>/dev/null || true)"
-    io="$(field_of "${st}" 'Replica_IO_Running')"
-    sq="$(field_of "${st}" 'Replica_SQL_Running')"
+    st="$(sql_repl "${sip}" -e "${SHOW_SQL}" 2>/dev/null || true)"
+    io="$(field_of "${st}" "${FIELD_IO}")"
+    sq="$(field_of "${st}" "${FIELD_SQL}")"
     if [ "${io}" != "Yes" ] || [ "${sq}" != "Yes" ]; then ALL_OK=0; break; fi
   done
   [ "${ALL_OK}" -eq 1 ] && break
@@ -142,15 +194,19 @@ done
 if [ "${ALL_OK}" -ne 1 ]; then
   echo "[ERROR] 90 秒内复制线程未全部就绪，完整状态与排障信息：" >&2
   for idx in 1 2; do
-    echo "================== ${NODE_NAMES[$idx]} : SHOW REPLICA STATUS ==================" >&2
-    sql_repl "${NODE_IPS[$idx]}" -e "SHOW REPLICA STATUS\\G" 2>&1 >&2 || true
+    echo "================== ${NODE_NAMES[$idx]} : ${SHOW_SQL} ==================" >&2
+    sql_repl "${NODE_IPS[$idx]}" -e "${SHOW_SQL}" 2>&1 >&2 || true
   done
-  fail "请关注 Last_IO_Errno/Last_IO_Error（网络/密码/caching_sha2 公钥）、Last_SQL_Errno/Last_SQL_Error；重置重试：STOP REPLICA; RESET REPLICA ALL; 后重跑本脚本"
+  if [ "${IS_57}" -eq 1 ]; then
+    fail "请关注 Last_IO_Errno/Last_IO_Error（网络/密码/认证插件）、Last_SQL_Errno/Last_SQL_Error；重置重试：${RESET_HINT} 后重跑本脚本"
+  else
+    fail "请关注 Last_IO_Errno/Last_IO_Error（网络/密码/caching_sha2 公钥）、Last_SQL_Errno/Last_SQL_Error；重置重试：${RESET_HINT} 后重跑本脚本"
+  fi
 fi
 ok "复制建立成功，状态摘要："
 for idx in 1 2; do
-  st="$(sql_repl "${NODE_IPS[$idx]}" -e "SHOW REPLICA STATUS\\G" 2>/dev/null || true)"
-  echo "  [${NODE_NAMES[$idx]}] Source_Host=$(field_of "${st}" 'Source_Host') Replica_IO_Running=$(field_of "${st}" 'Replica_IO_Running') Replica_SQL_Running=$(field_of "${st}" 'Replica_SQL_Running') Auto_Position=$(field_of "${st}" 'Auto_Position') Seconds_Behind_Source=$(field_of "${st}" 'Seconds_Behind_Source')"
+  st="$(sql_repl "${NODE_IPS[$idx]}" -e "${SHOW_SQL}" 2>/dev/null || true)"
+  echo "  [${NODE_NAMES[$idx]}] ${FIELD_HOST}=$(field_of "${st}" "${FIELD_HOST}") ${FIELD_IO}=$(field_of "${st}" "${FIELD_IO}") ${FIELD_SQL}=$(field_of "${st}" "${FIELD_SQL}") Auto_Position=$(field_of "${st}" 'Auto_Position') ${FIELD_BEHIND}=$(field_of "${st}" "${FIELD_BEHIND}")"
 done
 echo "--------------------------------------------------------------"
 info "后续请执行数据级验证：bash ${SCRIPT_DIR}/verify.sh（或 ./manage.sh cluster-binary verify）"

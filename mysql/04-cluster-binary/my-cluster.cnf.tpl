@@ -1,8 +1,10 @@
 # =============================================================================
-# MySQL 8.4 LTS 裸机二进制一主二从 GTID 集群配置模板
+# MySQL 裸机二进制一主二从 GTID 集群配置模板（默认 8.4 LTS，兼容 5.7.44）
 # 由 install-mysql-node.sh 替换占位符生成：
 #   CentOS/RHEL/Kylin：/etc/my.cnf
 #   Ubuntu：/etc/mysql/mysql.conf.d/zz-middleware-cluster.cnf
+# MYSQL_VERSION=5.7.44 时安装脚本自动改写：binlog_expire_logs_seconds -> expire_logs_days = 7，
+# replica_parallel_workers -> slave_parallel_workers = 4 + slave_parallel_type = LOGICAL_CLOCK
 #
 # 角色约定：节点列表第 1 个节点（mysql1）为 master（read_only=OFF），
 #           第 2、3 个节点（mysql2/mysql3）为 slave（read_only=ON）；
@@ -28,14 +30,14 @@ collation-server                = utf8mb4_general_ci
 log_bin                         = binlog
 binlog_format                   = ROW
 binlog_row_image                = FULL
-binlog_expire_logs_seconds      = 604800
+binlog_expire_logs_seconds      = 604800     # 5.7 改写为 expire_logs_days = 7
 sync_binlog                     = 1
 innodb_flush_log_at_trx_commit  = 1
 gtid_mode                       = ON
 enforce_gtid_consistency        = ON
 relay_log                       = relay-bin
 relay_log_recovery              = ON
-replica_parallel_workers        = 4
+replica_parallel_workers        = 4          # 5.7 改写为 slave_parallel_workers=4 + slave_parallel_type=LOGICAL_CLOCK
 # 从库只读（master=OFF，slave=ON）；复制线程在只读豁免清单内，可正常回放
 read_only                       = __READ_ONLY__
 

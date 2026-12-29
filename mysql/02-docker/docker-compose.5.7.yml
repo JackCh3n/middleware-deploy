@@ -1,0 +1,16 @@
+# =============================================================================
+# MySQL 5.7.44 兼容覆盖文件（与 docker-compose.yml 叠加使用，Compose V2）
+# 用法：docker compose -f docker-compose.yml -f docker-compose.5.7.yml up -d
+#      或：MYSQL_VERSION=5.7.44 ../manage.sh docker deploy
+# 说明：
+#   - 镜像固定 mysql:5.7.44（5.7 最终版，2023-10-31 已 EOL，仅用于存量系统兼容）；
+#   - 5.7 不支持 binlog_expire_logs_seconds，配置覆盖为 conf/my-5.7.cnf（expire_logs_days）；
+#   - 数据卷 mysql-data、容器名 mysql、端口与 healthcheck 均沿用基础文件；
+#   - 5.7 与 8.4 数据目录不兼容，切换版本前必须备份并重建数据卷，不支持原地升降级。
+# =============================================================================
+services:
+  mysql:
+    image: mysql:5.7.44
+    volumes:
+      # 同一容器挂载目标由覆盖文件替换基础文件的 ./conf/my.cnf
+      - ./conf/my-5.7.cnf:/etc/mysql/conf.d/my.cnf:ro

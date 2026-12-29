@@ -1,11 +1,12 @@
-# MySQL 8.4 LTS Docker 单机形态（02-docker）
+# MySQL 8.4 LTS / 5.7.44 兼容分支 Docker 单机形态（02-docker）
 
-本目录使用 Docker Compose V2 部署 MySQL 8.4 LTS 单容器：固定镜像 `mysql:8.4.13`，容器名 `mysql`，宿主机端口 `3306:3306`，数据卷 `mysql-data` 持久化，自定义桥接网络 `mysql-net`。首次初始化时自动创建业务库 `appdb`、业务账号 `app`，并执行 `init/01-init.sql`。
+本目录使用 Docker Compose V2 部署 MySQL 单容器：默认固定镜像 `mysql:8.4.13`，容器名 `mysql`，宿主机端口 `3306:3306`，数据卷 `mysql-data` 持久化，自定义桥接网络 `mysql-net`。首次初始化时自动创建业务库 `appdb`、业务账号 `app`，并执行 `init/01-init.sql`。可通过 `docker-compose.5.7.yml` 叠加使用 **MySQL 5.7.44 兼容分支**（5.7 最终版，2023-10-31 已 EOL，仅用于存量系统兼容）。
 
-- 版本：**MySQL 8.4 LTS（8.4.13）**
+- 默认版本：**MySQL 8.4 LTS（8.4.13）**
+- 可选兼容分支：**MySQL 5.7.44**（叠加 `docker-compose.5.7.yml`，镜像 `mysql:5.7.44`，配置 `conf/my-5.7.cnf`）
 - 官方下载页：`https://dev.mysql.com/downloads/mysql/`
 - 官方 Docker 镜像下载页：`https://hub.docker.com/_/mysql`
-- 镜像：`mysql:8.4.13`（固定 tag，禁止 `latest`；官方多架构镜像，Docker Hub 提供 `linux/amd64` 与 `linux/arm64` 变体，可用 `docker manifest inspect mysql:8.4.13` 确认）
+- 镜像：`mysql:8.4.13`（默认）/ `mysql:5.7.44`（5.7 兼容分支）；均固定 tag，禁止 `latest`；官方多架构镜像，可用 `docker manifest inspect mysql:8.4.13` / `docker manifest inspect mysql:5.7.44` 确认架构
 - 离线镜像导出示例：
 
 ```bash
@@ -22,7 +23,9 @@ docker images | grep '^mysql'        # 应存在 mysql 8.4.13
 | 文件 | 作用 |
 | --- | --- |
 | `docker-compose.yml` | Compose V2 单容器编排：镜像 `mysql:8.4.13`、容器名 `mysql`、端口 3306、卷 `mysql-data`、只读挂载 `conf/my.cnf` 与 `init/`、healthcheck |
-| `conf/my.cnf` | 容器版精简调优配置（只读挂载到 `/etc/mysql/conf.d/my.cnf`） |
+| `docker-compose.5.7.yml` | 5.7.44 兼容覆盖：镜像 `mysql:5.7.44`，并把挂载配置替换为 `conf/my-5.7.cnf` |
+| `conf/my.cnf` | 容器版精简调优配置（8.4，只读挂载到 `/etc/mysql/conf.d/my.cnf`） |
+| `conf/my-5.7.cnf` | 5.7.44 容器版配置（`expire_logs_days = 7`，不使用 `binlog_expire_logs_seconds`） |
 | `init/01-init.sql` | 首次初始化示例 SQL（收敛 `app` 账号权限；仅数据卷为空时执行一次） |
 | `README.md` | 本文件 |
 
@@ -45,7 +48,14 @@ docker compose ps                 # 等待 STATUS 为 Up (healthy)
 # 方式 B：统一入口（自动纠正 conf 权限、compose up、等待 healthy 并打印版本）
 cd ..
 ./manage.sh docker deploy
+
+# 5.7.44 兼容分支（镜像 mysql:5.7.44 + conf/my-5.7.cnf）
+cd mysql/02-docker
+docker compose -f docker-compose.yml -f docker-compose.5.7.yml up -d
+# 或：cd mysql && MYSQL_VERSION=5.7.44 ./manage.sh docker deploy
 ```
+
+> 5.7.44 分支的启动/停止/查看日志同样需带 `-f docker-compose.yml -f docker-compose.5.7.yml`（`manage.sh` 会按 `MYSQL_VERSION` 自动处理）；`mysql:5.7.44` 与 `mysql:8.4.13` 数据目录不兼容，切换版本前必须备份并重建数据卷（`down -v` 会清空数据）。
 
 compose 关键参数：
 
@@ -70,7 +80,7 @@ compose 关键参数：
 ```bash
 docker compose ps                                                                  # STATUS 应为 Up (healthy)
 docker exec mysql mysqladmin ping -h127.0.0.1 -uroot -p'你的密码'                 # 期望 mysqld is alive
-docker exec mysql mysql -uroot -p'你的密码' -e "SELECT VERSION();"                # 期望 8.4.13
+docker exec mysql mysql -uroot -p'你的密码' -e "SELECT VERSION();"                # 期望 8.4.13（5.7 分支为 5.7.44）
 docker exec mysql mysql -uapp -p'你的密码' appdb -e "SHOW TABLES;"                # 业务账号连通
 docker logs --tail 100 mysql                                                      # 启动/初始化日志
 ```
@@ -80,6 +90,7 @@ docker logs --tail 100 mysql                                                    
 ```bash
 cd mysql
 ./manage.sh docker deploy           # compose up -d + 等待 healthy
+MYSQL_VERSION=5.7.44 ./manage.sh docker deploy  # 以 5.7.44 兼容分支部署
 ./manage.sh docker status           # 容器 ping + 版本
 ./manage.sh docker verify           # db_health_check 表读写往返
 ./manage.sh docker backup [目录]    # 容器内 mysqldump 全量备份到宿主机（默认 mysql/backups/）
@@ -94,6 +105,7 @@ cd mysql
 2. 联网机器拉取/离线加载目标镜像：`docker pull mysql:<新版本>` / `docker save` / `docker load`；
 3. 执行 `./manage.sh docker upgrade <新版本> -y`：脚本校验版本（拒绝降级）→ 备份 compose → 替换 `mysql:` 镜像 tag → `docker compose up -d` 重建容器 → 等待 healthy → 打印版本；
 4. 提示：MySQL 8.x 新版本首次启动自动升级数据字典；不支持降级，回滚需恢复旧镜像标签并依赖升级前备份恢复数据。
+5. **5.7.44 兼容分支不参与原地 upgrade**：`manage.sh docker upgrade` 会拒绝从 5.7 升级到 8.4 或从 8.4 降级到 5.7.44（MySQL 不支持 5.7 -> 8.4 直接原地升级，需经 8.0 中转或备份导入新实例）；部署 5.7.44 请使用 `MYSQL_VERSION=5.7.44 ./manage.sh docker deploy` 或叠加 compose 文件。
 
 离线镜像准备：
 
@@ -128,5 +140,6 @@ docker exec -i mysql mysql -uroot -p'你的密码' < mysql-backup-xxxx.sql
 - **ARM64 主机**：官方 `mysql:8.4.13` 为多架构镜像；如离线构建/拉取请使用 `docker pull --platform linux/arm64 mysql:8.4.13` 并 `docker save`，目标机确认 `docker image inspect mysql:8.4.13 --format '{{.Architecture}}'` 为 `arm64`；
 - **`mysqladmin ping` 即使密码错误也可能返回 alive**：健康检查通过不等于 root 密码正确；判断业务可用请用 `mysql -uroot -p'密码' -e 'SELECT 1'`；
 - **启动时报配置被忽略 / `server-id`、`gtid_mode` 未生效**：检查 `conf/my.cnf` 是否带全局写权限（o+w）；执行 `chmod 644 conf/my.cnf` 后重建/重启容器；
-- **容器无法启动/反复重启**：查看 `docker logs --tail 100 mysql`，重点检查密码策略（MySQL 8.4 默认禁用 native password、validate_password 策略）、数据卷权限、3306 端口冲突和磁盘空间；
+- **容器无法启动/反复重启**：查看 `docker logs --tail 100 mysql`，重点检查密码策略（MySQL 8.4 默认禁用 native password、validate_password 策略）、数据卷权限、3306 端口冲突和磁盘空间；5.7 分支请确认使用 `docker-compose.5.7.yml`（否则 `conf/my.cnf` 中 `binlog_expire_logs_seconds` 会导致 5.7 启动失败）；
+- **5.7.44 兼容分支**：`MYSQL_VERSION=5.7.44` 或叠加 `docker-compose.5.7.yml`；5.7 默认认证插件为 `mysql_native_password`、使用 `expire_logs_days` 与旧复制语法；已于 2023-10-31 EOL，仅用于存量系统兼容；
 - **通用复制/半同步说明**：见 [`../README.md`](../README.md)。

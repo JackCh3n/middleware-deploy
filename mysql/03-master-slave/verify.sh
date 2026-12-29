@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# MySQL 一主二从复制数据验证脚本（在 setup-replication.sh 成功后执行）
+# MySQL 一主二从复制数据验证脚本（在 setup-replication.sh 成功后执行；8.4.13 / 5.7.44 通用）
 # 流程：主库建库建表插入 2 条数据(db_repl_test.t_repl_test) -> 循环 sleep 2
 #       分别核对 slave1/slave2 的行数 -> 全部一致打印「主从复制验证通过」
 # 说明：每次执行会追加 2 行数据，核对口径为「从库行数 == 主库行数」，可重复执行
@@ -48,7 +48,7 @@ check_slave() {
     sleep 2
   done
   echo "[ERROR] ${name} 数据核对失败（期望 ${EXPECT}，实际 ${got:-查询失败}）"
-  echo "        排障：docker exec ${name} mysql -uroot -p'密码' -e 'SHOW REPLICA STATUS\\G'"
+  echo "        排障：docker exec ${name} mysql -uroot -p'密码' -e 'SHOW REPLICA STATUS\\G'（5.7 用 SHOW SLAVE STATUS\\G）"
   return 1
 }
 

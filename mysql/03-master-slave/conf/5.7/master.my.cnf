@@ -1,0 +1,51 @@
+# =============================================================================
+# 主库配置（MySQL 5.7.44，挂载至 /etc/mysql/conf.d/master.my.cnf）
+# server-id 全集群唯一：master=1，slave1=2，slave2=3
+# 与 8.4 版差异：5.7 不支持 binlog_expire_logs_seconds，改用 expire_logs_days = 7
+# 提醒：MySQL 5.7 已于 2023-10-31 EOL，仅用于存量系统兼容
+# =============================================================================
+
+[mysqld]
+# ------------------------------ 复制核心 ------------------------------
+server-id                       = 1
+
+# ------------------------------ binlog（主库必开，复制事件来源） ------------------------------
+log_bin                         = binlog
+binlog_format                   = ROW
+binlog_row_image                = FULL
+expire_logs_days                = 7          # binlog 保留 7 天（5.7 写法）
+sync_binlog                     = 1          # 双 1 之 binlog 侧：每次提交刷盘
+innodb_flush_log_at_trx_commit  = 1          # 双 1 之 redo 侧：每次提交刷盘
+
+# ------------------------------ GTID ------------------------------
+gtid_mode                       = ON
+enforce_gtid_consistency        = ON
+
+# ------------------------------ 字符集 ------------------------------
+character-set-server            = utf8mb4
+collation-server                = utf8mb4_general_ci
+
+# ------------------------------ 连接与包 ------------------------------
+max_connections                 = 2000
+max_allowed_packet              = 64M
+
+# ------------------------------ 慢查询日志 ------------------------------
+slow_query_log                  = 1
+long_query_time                 = 2
+log_timestamps                  = SYSTEM
+
+# =============================================================================
+# 半同步复制（可选增强，默认保持异步；以下为开启方法，按需在主库执行）
+# MySQL 5.7 使用 rpl_semi_sync_master / semisync_master.so 命名
+# -----------------------------------------------------------------------------
+#   INSTALL PLUGIN rpl_semi_sync_master SONAME 'semisync_master.so';
+#   SET GLOBAL rpl_semi_sync_master_enabled = 1;
+#   SET GLOBAL rpl_semi_sync_master_timeout = 3000;          -- 毫秒，超时自动降级为异步
+#   SET GLOBAL rpl_semi_sync_master_wait_point = AFTER_SYNC; -- 增强半同步（无损复制）
+#   SHOW STATUS LIKE 'Rpl_semi_sync_master_status';          -- 从库注册后应为 ON
+#   SHOW STATUS LIKE 'Rpl_semi_sync_master_clients';         -- 已注册半同步从库数量
+#
+# 持久化：5.7 不支持 SET PERSIST，取消下两行注释写入本文件 [mysqld] 段并重启
+# plugin-load-add                = "semisync_master.so"
+# rpl_semi_sync_master_enabled   = 1
+# =============================================================================

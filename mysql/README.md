@@ -1,6 +1,6 @@
-# MySQL 8.4 LTS 运维子方案
+# MySQL 8.4 LTS / 5.7.44 兼容分支运维子方案
 
-本目录为中间件运维项目的 MySQL 子方案，提供四种部署形态，由浅入深覆盖单机交付到读扩展容灾；各形态的完整部署/验证/运维文档已按目录拆分：
+本目录为中间件运维项目的 MySQL 子方案，提供四种部署形态，由浅入深覆盖单机交付到读扩展容灾；默认版本为 **MySQL 8.4 LTS（8.4.13）**，并支持通过 `MYSQL_VERSION=5.7.44` 启用 **MySQL 5.7.44 兼容分支**（5.7 最终版，2023-10-31 已 EOL，仅用于存量系统兼容）。各形态的完整部署/验证/运维文档已按目录拆分：
 
 | 形态 | 目录 | 适用场景 | 一句话验证 |
 |---|---|---|---|
@@ -14,6 +14,12 @@
 > - **EL7**：官方 `mysql84` 仓库自 8.4.11 起不再支持 EL7（EL7 仓库止步 8.4.10），安装脚本在 EL7 上自动走 `mysql80` 兼容源安装 8.0.46 并给出告警；建议升级系统到 EL8/EL9 后使用 8.4 LTS；
 > - **Ubuntu 20.04(focal)**：官方 APT 源未提供 `mysql-8.4-lts` 组件，脚本保留发行版 `mysql-server` 8.0 兼容分支；Ubuntu 22.04(jammy)/24.04(noble) x86_64 自动添加 `repo.mysql.com` 的 `mysql-8.4-lts` 源安装 8.4.13；
 > - **8.4 兼容提示**：默认禁用 `mysql_native_password`（本方案统一使用 `caching_sha2_password`）；`SHOW MASTER STATUS` 已移除，改用 `SHOW BINARY LOG STATUS`（`manage.sh` 已适配）；半同步复制插件统一使用 `semisync_source.so` / `semisync_replica.so`。
+>
+> **5.7.44 兼容分支（可选，`MYSQL_VERSION=5.7.44`）**：MySQL 5.7 已于 **2023-10-31 EOL**，5.7.44 是 5.7 最终版，仅用于存量系统过渡。
+> - **Docker 形态（02-docker / 03-master-slave）**：`MYSQL_VERSION=5.7.44` 自动叠加 `docker-compose.5.7.yml`，镜像固定 `mysql:5.7.44`，配置使用 `conf/my-5.7.cnf` 或 `conf/5.7/*.my.cnf`；
+> - **裸机形态（01-standalone / 04-cluster-binary）**：5.7.44 官方 YUM 源仅提供 **EL7 x86_64**（`mysql57-community-release-el7-11` + `mysql-community-server-5.7.44`）；EL8/EL9、Kylin（除非显式 `MYSQL_EL_REPO_MAJOR=7` 尝试）、Ubuntu 等请使用 Docker 形态或按子目录 README 手工部署官方 Generic 包；
+> - **主要差异**：5.7 不支持 `binlog_expire_logs_seconds`（改用 `expire_logs_days`）、`replica_parallel_workers`（改用 `slave_parallel_workers` + `slave_parallel_type=LOGICAL_CLOCK`）、`caching_sha2_password`（使用 `mysql_native_password`）、`CHANGE REPLICATION SOURCE TO` / `START REPLICA` / `SHOW REPLICA STATUS`（使用 `CHANGE MASTER TO` / `START SLAVE` / `SHOW SLAVE STATUS`）、`SET PERSIST`、`--get-server-public-key`；`04-cluster-binary` 的 `repl` 账号在 5.7 下额外授予 `SUPER`（远程 `CHANGE MASTER TO` 需要）；
+> - **升级限制**：5.7 与 8.4 数据目录不兼容，不支持 5.7 -> 8.4 直接原地升级（需经 8.0 中转或备份导入新实例），`manage.sh upgrade` 会拒绝此类操作。
 
 ## 1. 官方下载地址与架构支持
 
@@ -32,6 +38,15 @@
 > 校验文件示例：`https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13-linux-glibc2.28-x86_64.tar.xz.md5`（aarch64 同理为 `.tar.xz.md5`）。
 > 注：`install-mysql.sh` / `install-mysql-node.sh` 通过 MySQL 官方 YUM/APT 源安装服务端，不自动解压 Generic tarball；离线且无本地源时，可提前准备内网源/已安装服务端，或手工部署 Generic 包后复用本目录配置与验证方案。
 
+**MySQL 5.7.44 官方 Generic 包（仅 x86_64，glibc 2.12+；无 aarch64 通用包）**：
+
+| 架构 | 文件名 | 官方直链 | 大小 | MD5（官方 `.md5`） |
+| --- | --- | --- | --- | --- |
+| x86_64 | `mysql-5.7.44-linux-glibc2.12-x86_64.tar.gz` | `https://cdn.mysql.com/Downloads/MySQL-5.7/mysql-5.7.44-linux-glibc2.12-x86_64.tar.gz` | `694,785,800` 字节 | `d7c8436bbf456e9a4398011a0c52bc40` |
+
+> 校验文件：`https://cdn.mysql.com/Downloads/MySQL-5.7/mysql-5.7.44-linux-glibc2.12-x86_64.tar.gz.md5`。
+> 5.7 官方 APT 仓库仅支持 Ubuntu bionic 且止步 5.7.42，不提供 5.7.44；官方 5.7 YUM 仓库仅 EL7 x86_64。
+
 ### 官方源直链
 
 | 项目 | 地址 |
@@ -39,7 +54,9 @@
 | MySQL 8.4 社区源 RPM（EL8） | `https://dev.mysql.com/get/mysql84-community-release-el8-3.noarch.rpm` |
 | MySQL 8.4 社区源 RPM（EL9） | `https://dev.mysql.com/get/mysql84-community-release-el9-4.noarch.rpm` |
 | MySQL 8.0 社区源 RPM（EL7 兼容分支，已 EOL） | `https://dev.mysql.com/get/mysql80-community-release-el7-11.noarch.rpm` |
+| MySQL 5.7 社区源 RPM（EL7 x86_64，5.7.44 兼容分支，已 EOL） | `https://dev.mysql.com/get/mysql57-community-release-el7-11.noarch.rpm` |
 | YUM 8.4 仓库 | `https://repo.mysql.com/yum/mysql-8.4-community/el/8/`、`.../el/9/`（均含 `x86_64/` 与 `aarch64/` 子目录；Kylin V10 默认 `el/8`） |
+| YUM 5.7 仓库 | `https://repo.mysql.com/yum/mysql-5.7-community/el/7/x86_64/`（仅 EL7 x86_64，最终版 `5.7.44-1.el7`） |
 | APT GPG 公钥 | `https://repo.mysql.com/RPM-GPG-KEY-mysql-2025` |
 | APT 8.4 仓库 | `https://repo.mysql.com/apt/ubuntu`（`jammy`/`noble` 的 `mysql-8.4-lts` 组件；当前仅提供 `amd64` 包，`binary-arm64` 不存在） |
 
@@ -53,7 +70,8 @@
 | 银河麒麟 Kylin V10（x86_64/aarch64） | ✅ | 默认使用官方 `el/8` 源（`MYSQL_EL_REPO_MAJOR=7\|8\|9` 可调） |
 | Ubuntu 22.04/24.04 x86_64 | ✅ | 官方 APT 源 `mysql-8.4-lts` 安装 8.4.13 |
 | Ubuntu 22.04/24.04 ARM64 | ⚠️ 脚本不支持自动安装 | 官方 APT 仓库未提供 `mysql-8.4-lts` arm64 包（`binary-arm64` 404）；脚本会提前报错。请使用上表 `aarch64` Generic 通用包手动部署，或改用 EL8/EL9 aarch64 官方 YUM 源 |
-| EL7（x86_64） | ⚠️ 8.0 兼容分支 | 8.4.11 起官方移除 EL7 支持，脚本自动走 `mysql80-community-release-el7-11` 安装 8.0.46（EOL，仅存量过渡） |
+| EL7（x86_64） | ⚠️ 8.0 兼容分支 / ✅ 5.7.44 兼容分支 | 默认走 `mysql80-community-release-el7-11` 安装 8.0.46（EOL）；设置 `MYSQL_VERSION=5.7.44` 走 `mysql57-community-release-el7-11` 安装 5.7.44（EOL，仅存量过渡） |
+| EL7（aarch64） | ❌ 5.7.44 不支持 | 5.7 官方 YUM 仓库仅提供 x86_64；请使用 Docker 形态 `mysql:5.7.44`（架构以 manifest 为准）或 8.x 方案 |
 | Ubuntu 20.04(focal) | ⚠️ 8.0 兼容分支 | 官方 APT 源无 `mysql-8.4-lts`，使用发行版 `mysql-server` 8.0（EOL） |
 | Generic tarball（x86_64/aarch64） | 手动/离线 | 需 glibc ≥2.28（EL8/EL9、Kylin V10、Ubuntu 22.04+ 满足；CentOS 7 glibc 2.17 不适用） |
 
@@ -70,16 +88,22 @@ mysql/
 ├── 02-docker/                       # 方案二：Docker 单机
 │   ├── README.md                    # 镜像下载/Compose 参数/验证/离线/升级/安全
 │   ├── docker-compose.yml           # 镜像 mysql:8.4.13，容器名 mysql，端口 3306，卷 mysql-data
-│   ├── conf/my.cnf                  # 容器版精简调优配置
+│   ├── docker-compose.5.7.yml       # 5.7.44 兼容覆盖（image: mysql:5.7.44 + conf/my-5.7.cnf）
+│   ├── conf/my.cnf                  # 容器版精简调优配置（8.4）
+│   ├── conf/my-5.7.cnf              # 容器版 5.7.44 配置（expire_logs_days）
 │   └── init/01-init.sql             # 首次初始化示例（授权 + 注释版演示建表）
 ├── 03-master-slave/                 # 方案三：Docker 一主二从 GTID 复制
 │   ├── README.md                    # 镜像下载/架构/部署/验证/故障演练/已知问题/半同步
 │   ├── docker-compose.yml           # master(3306) / slave1(3307) / slave2(3308)
+│   ├── docker-compose.5.7.yml       # 5.7.44 兼容覆盖（三节点 image: mysql:5.7.44 + conf/5.7）
 │   ├── .env                         # ROOT_PASS / REPL_PASS（setup/verify/manage 共享）
 │   ├── conf/master.my.cnf
 │   ├── conf/slave1.my.cnf
 │   ├── conf/slave2.my.cnf
-│   ├── setup-replication.sh         # 一键建立复制
+│   ├── conf/5.7/master.my.cnf       # 5.7.44 配置（expire_logs_days / 旧半同步插件名）
+│   ├── conf/5.7/slave1.my.cnf       # 5.7.44 配置（slave_parallel_workers）
+│   ├── conf/5.7/slave2.my.cnf
+│   ├── setup-replication.sh         # 一键建立复制（自动识别 5.7/8.x 语法）
 │   └── verify.sh                    # 数据核对验证
 └── 04-cluster-binary/               # 方案四：裸机二进制一主二从 GTID 复制（三台 systemd）
     ├── README.md                    # 架构/下载地址/部署/参数/验证/切换/升级/安全
@@ -105,7 +129,7 @@ mysql/
 | app | 业务读写（appdb） | % | `MYSQL_PASSWORD`；`init/01-init.sql` 另示例收敛为 SELECT/INSERT/UPDATE/DELETE | 02-docker |
 | repl | 复制专用（REPLICATION SLAVE/CLIENT、PROCESS，04 额外授予 REPLICATION_SLAVE_ADMIN 与 db_repl_test.* 供远程建复制/校验） | % | `setup-replication.sh` 的 `REPL_PASS`（03）；`MYSQL_REPL_PASS`（04） | 03-master-slave、04-cluster-binary |
 
-安全基线：`repl` 账号仅授予复制相关权限（含 04 远程配置复制所需的 `REPLICATION_SLAVE_ADMIN` 动态权限及校验用测试库权限），禁止用于业务连接；生产环境建议将 `%` 收敛为具体网段并开启防火墙白名单；所有默认占位密码（`ChangeMe_123` / `ChangeMe_123!` / `ChangeMe_Repl_123!`）必须修改。
+安全基线：`repl` 账号仅授予复制相关权限（含 04 远程配置复制所需的 `REPLICATION_SLAVE_ADMIN` 动态权限及校验用测试库权限），禁止用于业务连接；生产环境建议将 `%` 收敛为具体网段并开启防火墙白名单；所有默认占位密码（`ChangeMe_123` / `ChangeMe_123!` / `ChangeMe_Repl_123!`）必须修改。**5.7.44 兼容分支**下 `04-cluster-binary` 因 5.7 无 `REPLICATION_SLAVE_ADMIN`，`repl` 会额外授予 `SUPER`（远程 `CHANGE MASTER TO`/`START SLAVE` 需要），请务必限制 3306 来源并规划迁移到 8.4。
 
 ## 4. 快速开始
 
@@ -113,20 +137,29 @@ mysql/
 # 01-standalone 裸机单机（先修改脚本顶部 MYSQL_ROOT_PASS）
 cd mysql/01-standalone && sudo bash install-mysql.sh
 # 或：cd mysql && sudo ./manage.sh single deploy
+# 5.7.44 兼容分支（仅 EL7 x86_64 官方 YUM 源）：
+cd mysql/01-standalone && sudo MYSQL_VERSION=5.7.44 bash install-mysql.sh
 
 # 02-docker Docker 单机（先修改 docker-compose.yml 密码）
 cd mysql/02-docker && docker compose up -d
 # 或：cd mysql && ./manage.sh docker deploy
+# 5.7.44 兼容分支（镜像 mysql:5.7.44 + conf/my-5.7.cnf）：
+cd mysql/02-docker && docker compose -f docker-compose.yml -f docker-compose.5.7.yml up -d
+# 或：cd mysql && MYSQL_VERSION=5.7.44 ./manage.sh docker deploy
 
 # 03-master-slave Docker 一主二从（先修改 .env 与 docker-compose.yml 密码）
 cd mysql/03-master-slave && bash setup-replication.sh && bash verify.sh
 # 或：cd mysql && ./manage.sh ms deploy
+# 5.7.44 兼容分支：
+cd mysql/03-master-slave && MYSQL_VERSION=5.7.44 bash setup-replication.sh && bash verify.sh
+# 或：cd mysql && MYSQL_VERSION=5.7.44 ./manage.sh ms deploy
 
 # 04-cluster-binary 裸机一主二从（三台分别执行；全部完成后任意一台建复制并验证）
 cd mysql/04-cluster-binary
 sudo MYSQL_CLUSTER_NODES="mysql1=192.168.10.61,mysql2=192.168.10.62,mysql3=192.168.10.63" \
      MYSQL_ROOT_PASS='满足策略的root强口令' MYSQL_REPL_PASS='满足策略的repl强口令' \
      bash install-mysql-node.sh
+# 5.7.44 兼容分支（仅 EL7 x86_64）：在三台命令前加 MYSQL_VERSION=5.7.44
 sudo bash setup-replication.sh && bash verify.sh
 # 或通过统一入口：sudo ./manage.sh cluster-binary deploy（每台）/ setup（任意一台）/ verify
 ```
@@ -135,7 +168,7 @@ sudo bash setup-replication.sh && bash verify.sh
 
 ## 5. 一键运维（manage.sh）
 
-`manage.sh` 是四种形态的统一运维入口，统一接口：`./manage.sh <形态> <动作> [参数] [-y]`。
+`manage.sh` 是四种形态的统一运维入口，统一接口：`./manage.sh <形态> <动作> [参数] [-y]`；版本默认 `8.4.13`，可设置环境变量 `MYSQL_VERSION=5.7.44` 选择 5.7 兼容分支（`docker`/`ms` 自动叠加 `docker-compose.5.7.yml` 与 5.7 配置；`single`/`cluster-binary` 透传给裸机安装脚本，仅 EL7 x86_64 支持）。
 `cluster-binary`（`04-cluster-binary/`）委托 `manage-local.sh`，仅操作本机节点：`deploy / setup / status / start / stop / restart / verify / upgrade`；三台分别 `deploy`，任意一台执行 `setup` 建复制后 `verify`。
 `03-master-slave` 的 `setup-replication.sh`、`verify.sh` 与 `manage.sh` 共享 `03-master-slave/.env`（`ROOT_PASS` / `REPL_PASS`）；`docker-compose.yml` 的 `MYSQL_ROOT_PASSWORD` 仍需同步改同一值（`manage.sh` 的 `single`/`docker` 动作同样读取该 `ROOT_PASS`，需与实际实例及 `02-docker/docker-compose.yml` 密码一致）。`04-cluster-binary` 则使用各节点 `/etc/mysql/cluster-secret.env`（三台一致，`0600 root:root`）。
 
@@ -155,6 +188,8 @@ sudo bash setup-replication.sh && bash verify.sh
 
 ```bash
 ./manage.sh ms deploy                        # 一条命令部署一主二从并完成数据验证
+MYSQL_VERSION=5.7.44 ./manage.sh ms deploy   # 以 MySQL 5.7.44 部署一主二从（Docker 镜像 mysql:5.7.44）
+MYSQL_VERSION=5.7.44 ./manage.sh docker deploy  # 以 MySQL 5.7.44 部署 Docker 单机
 ./manage.sh ms status                        # 三库与复制状态（延迟 > 5 秒告警）
 ./manage.sh ms switchover                    # 计划内无损切换（默认提升 mysql-slave1）
 ./manage.sh ms switchover mysql-slave2 -y    # 指定目标从库并跳过确认
@@ -206,7 +241,7 @@ GTID（Global Transaction Identifier，`server_uuid:transaction_id`）优势：
 
 ### 复制延迟排查
 
-- 首选观察 `SHOW REPLICA STATUS\G` 中 `Seconds_Behind_Source`（0 表示无延迟）。注意其基于事件时间戳计算，IO 线程断连期间可能误报 0，仅作初筛。
+- 首选观察 `SHOW REPLICA STATUS\G` 中 `Seconds_Behind_Source`（5.7 为 `SHOW SLAVE STATUS\G` 的 `Seconds_Behind_Master`；0 表示无延迟）。注意其基于事件时间戳计算，IO 线程断连期间可能误报 0，仅作初筛。
 - 精确测量用 pt-heartbeat（percona-toolkit 组件）：主库以固定间隔更新心跳表，从库对比心跳时间与本地时间得到真实延迟：
 
 ```bash
@@ -218,7 +253,7 @@ pt-heartbeat --database percona --table heartbeat --master-server-id 1 \
   --check --monitor --host 从库 -u root -p 密码
 ```
 
-- 常见延迟原因与对策：单线程回放跟不上（从库开启 `replica_parallel_workers` 并行复制）、主库大事务（拆分批处理）、从库规格低或磁盘慢、从库长查询锁冲突（查 `innodb_lock_wait_timeout` 相关等待）、网络带宽不足。定位具体卡点可查 `performance_schema.replication_applier_status_by_worker`。
+- 常见延迟原因与对策：单线程回放跟不上（从库开启 `replica_parallel_workers` 并行复制，5.7 为 `slave_parallel_workers` + `slave_parallel_type=LOGICAL_CLOCK`）、主库大事务（拆分批处理）、从库规格低或磁盘慢、从库长查询锁冲突（查 `innodb_lock_wait_timeout` 相关等待）、网络带宽不足。定位具体卡点可查 `performance_schema.replication_applier_status_by_worker`。
 
 ### 半同步复制开启方法
 
@@ -257,6 +292,7 @@ SHOW STATUS LIKE 'Rpl_semi_sync_source_clients';
 - **`mysqladmin ping` 只要服务响应即返回 alive，即使密码错误**：不能主要依赖它判断凭据正确，请用 `mysql -uroot -p'密码' -e 'SELECT 1'` 验证；
 - **Ubuntu 22.04/24.04 ARM64 无法用官方 APT 源安装 8.4**：官方 APT 仓库未提供 `mysql-8.4-lts` arm64 包，脚本会明确报错；请使用官方 Generic `mysql-8.4.13-linux-glibc2.28-aarch64.tar.xz` 手动部署，或使用 EL8/EL9 aarch64 官方 YUM 源；
 - **EL7 / Ubuntu 20.04 的 8.0 兼容分支已 EOL**：仅作存量系统过渡，建议升级操作系统以使用 8.4 LTS；
+- **5.7.44 兼容分支如何选择与限制**：设置 `MYSQL_VERSION=5.7.44`；Docker 形态可用（`mysql:5.7.44` 镜像，架构以 `docker manifest inspect mysql:5.7.44` 为准），裸机形态仅 EL7 x86_64 官方 YUM 源可自动安装；Ubuntu 官方 APT 的 5.7 仓库止步 5.7.42，不提供 5.7.44；5.7 已于 2023-10-31 EOL，不支持 `SET PERSIST`、`caching_sha2_password`、`CHANGE REPLICATION SOURCE` 等 8.x 语法，且不支持 5.7 -> 8.4 直接原地升级；详见各子目录 README；
 - **升级回退**：MySQL 不支持降级，升级前必须备份（`manage.sh <形态> backup` 或 `mysqldump`）；
 - 更详细的安装/升级/故障演练 FAQ 见各子目录 README：
   - [`01-standalone/README.md`](01-standalone/README.md)
