@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# MinIO 裸机单机一键安装脚本（CentOS 7/8/9 + Ubuntu 20.04/22.04 双分支）
+# MinIO 裸机单机一键安装脚本（CentOS/RHEL 系 + Ubuntu/Debian 系双分支，含麒麟/欧拉/龙蜥等国产 RHEL 系）
 #
 # 分发现状（2026-12 核实）：
 #   官方归档发布页：https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z
@@ -13,9 +13,12 @@
 #   2. 因此本脚本按以下优先级获取二进制（离线环境最稳妥的是第 1 种）：
 #      ① 本地预置二进制：MINIO_BIN=/path/to/minio，或默认探测
 #         /usr/local/src/minio、脚本同目录 minio、/root/minio；
-#      ② 固定 tag 源码构建：本机有 Go >= 1.24.8 时，从本地源码包
+#      ② 本地离线压缩包：MINIO_TARBALL=/path/to/minio.tar.gz，或自动探测
+#         脚本同目录 /usr/local/src /root 下的 minio*linux-<arch>*.tar.gz（.tgz）
+#         并解压出其中的 minio 可执行文件；
+#      ③ 固定 tag 源码构建：本机有 Go >= 1.24.8 时，从本地源码包
 #         （MINIO_SRC_TARBALL）或 codeload 固定 URL 拉取源码编译；
-#      ③ 固定官方归档 URL 下载（可用 MINIO_DOWNLOAD_URL 覆盖为内网镜像；
+#      ④ 固定官方归档 URL 下载（可用 MINIO_DOWNLOAD_URL 覆盖为内网镜像；
 #         官方 dl.min.io 当前返回 410，此分支仅作兼容入口）。
 #      mc 客户端为可选组件：支持本地预置 /usr/local/src/mc 或 MC_BIN，
 #      也可在 Go 可用时从固定 tag 源码构建；无 mc 时跳过 S3 读写校验。
@@ -23,6 +26,11 @@
 # 用法（root）：
 #   sudo bash install-minio.sh
 #   sudo MINIO_BIN=/usr/local/src/minio MC_BIN=/usr/local/src/mc bash install-minio.sh
+#   sudo bash install-minio.sh --pwd [新密码]   # 后期重置/设置登录密码，省略则随机生成
+#
+# 密码策略：
+#   - 安装时未通过 MINIO_ROOT_PASSWORD 指定密码则自动生成 20 位随机密码，并打印在安装结果中；
+#   - 密码写入 /etc/minio/minio.env（root 可读，0640），可用 --pwd 随时重置；
 #
 # 安装结果：
 #   - 二进制：/usr/local/bin/minio（可选 /usr/local/bin/mc）
@@ -54,6 +62,7 @@ MINIO_ARCH="${MINIO_ARCH:-${DEFAULT_MINIO_ARCH}}"
 
 # 制品来源（均可用环境变量覆盖）
 MINIO_BIN="${MINIO_BIN:-}"                 # 离线 MinIO 二进制路径
+MINIO_TARBALL="${MINIO_TARBALL:-}"         # 离线 MinIO 压缩包路径（可选，未指定时自动探测）
 MC_BIN="${MC_BIN:-}"                       # 离线 mc 二进制路径（可选）
 MINIO_BIN_SHA256="${MINIO_BIN_SHA256:-}"   # 可选：校验本地 MinIO 二进制 sha256
 MINIO_SRC_TARBALL="${MINIO_SRC_TARBALL:-}" # 可选：本地 MinIO 源码包（固定 tag）
@@ -77,7 +86,7 @@ MINIO_SERVICE_FILE="/etc/systemd/system/minio.service"
 MINIO_API_PORT="${MINIO_API_PORT:-9000}"
 MINIO_CONSOLE_PORT="${MINIO_CONSOLE_PORT:-9001}"
 MINIO_ROOT_USER="${MINIO_ROOT_USER:-minioadmin}"
-MINIO_ROOT_PASSWORD="${MINIO_ROOT_PASSWORD:-ChangeMe_123}"
+MINIO_ROOT_PASSWORD="${MINIO_ROOT_PASSWORD:-}"   # 留空则安装时自动生成随机密码
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-90}"
 # -----------------------------------------------------------------------------
 
@@ -95,6 +104,122 @@ cleanup_tmp() {
 }
 trap cleanup_tmp EXIT
 
+# ------------------------------ 密码与配置工具 ---------------------------------
+gen_random_password() {  # 生成 20 位字母数字随机密码（避免特殊字符破坏 env 文件/systemd 解析）
+  local pw
+  while :; do
+    pw="$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-20)"
+    case "${pw}" in
+      *[A-Za-z]*[0-9]*|*[0-9]*[A-Za-z]*) printf '%s\n' "${pw}"; return 0 ;;
+    esac
+  done
+}
+
+resolve_new_password() {  # $1=命令行传入密码（可空）；为空时回退环境变量，再为空则随机生成
+  local given="${1:-${MINIO_ROOT_PASSWORD:-}}"
+  if [ -n "${given}" ]; then
+    [ "${#given}" -ge 8 ] || die "密码长度至少 8 位（MinIO 要求），当前长度 ${#given}"
+    printf '%s\n' "${given}"
+  else
+    gen_random_password
+  fi
+}
+
+read_env_value() {  # $1=key
+  grep -E "^$1=" "${MINIO_ENV_FILE}" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' || true
+}
+
+update_env_value() {  # $1=key $2=value，保留原文件属主与权限
+  local key="$1" val="$2" tmpf
+  tmpf="$(mktemp)"
+  grep -vE "^${key}=" "${MINIO_ENV_FILE}" > "${tmpf}" || true
+  printf '%s=%s\n' "${key}" "${val}" >> "${tmpf}"
+  cat "${tmpf}" > "${MINIO_ENV_FILE}"
+  rm -f "${tmpf}"
+}
+
+wait_minio_healthy() {  # 结果写入全局 HEALTH_URL / HEALTH_OK
+  HEALTH_URL="http://127.0.0.1:${MINIO_API_PORT}/minio/health/live"
+  local waited=0 code
+  HEALTH_OK=0
+  while :; do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "${HEALTH_URL}" 2>/dev/null || true)"
+    if [ "${code}" = "200" ] && systemctl is-active --quiet minio; then
+      HEALTH_OK=1
+      break
+    fi
+    if [ "${waited}" -ge "${WAIT_TIMEOUT}" ]; then
+      break
+    fi
+    sleep 2
+    waited=$((waited + 2))
+  done
+}
+
+reset_root_password() {
+  [ -f "${MINIO_ENV_FILE}" ] || die "未找到 ${MINIO_ENV_FILE}，请先执行安装：bash $0"
+  local new_pass cur_user
+  cur_user="$(read_env_value MINIO_ROOT_USER)"
+  [ -n "${cur_user}" ] || cur_user="${MINIO_ROOT_USER}"
+  new_pass="$(resolve_new_password "${RESET_PASSWORD}")"
+
+  log_info "重置 MinIO 登录密码（账号：${cur_user}）..."
+  update_env_value "MINIO_ROOT_PASSWORD" "${new_pass}"
+  [ -n "$(read_env_value MINIO_ROOT_USER)" ] || update_env_value "MINIO_ROOT_USER" "${cur_user}"
+  log_sub "已更新 ${MINIO_ENV_FILE}，重启 minio 服务..."
+  systemctl restart minio
+  wait_minio_healthy
+  if [ "${HEALTH_OK}" -ne 1 ]; then
+    echo "[ERROR] 重置后 MinIO 在 ${WAIT_TIMEOUT} 秒内未就绪（健康检查：${HEALTH_URL}），最近日志：" >&2
+    journalctl -u minio -n 60 --no-pager 2>&1 || true
+    exit 1
+  fi
+  log_ok "密码已重置并生效：账号 ${cur_user} / 新密码 ${new_pass}"
+  log_sub "配置文件：${MINIO_ENV_FILE}（新密码已写入，请妥善保存）"
+}
+
+# ------------------------------ 参数解析 --------------------------------------
+usage() {
+  cat <<'EOF'
+用法（root）：
+  sudo bash install-minio.sh
+      安装 MinIO；未通过环境变量 MINIO_ROOT_PASSWORD 指定密码时自动生成随机密码。
+  sudo bash install-minio.sh --pwd [新密码]
+      仅重置登录密码并重启 minio 服务；省略新密码则自动生成随机密码。
+  sudo bash install-minio.sh --help
+      显示本帮助。
+
+常用环境变量：
+  MINIO_ROOT_USER / MINIO_ROOT_PASSWORD  安装或重置时指定账号/密码（密码留空则随机生成）
+  MINIO_API_PORT / MINIO_CONSOLE_PORT    端口（默认 9000 / 9001）
+  MINIO_BIN / MINIO_TARBALL              离线 MinIO 二进制 / 压缩包路径
+  MC_BIN                                 离线 mc 二进制路径（可选）
+EOF
+}
+
+ACTION="install"
+RESET_PASSWORD=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --pwd)
+      ACTION="reset-password"
+      if [ "$#" -ge 2 ] && [ "${2#-}" = "$2" ]; then
+        RESET_PASSWORD="$2"
+        shift
+      fi
+      ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "未知参数：$1（使用 --help 查看用法）" ;;
+  esac
+  shift
+done
+
+if [ "${ACTION}" = "reset-password" ]; then
+  [ "$(id -u)" -eq 0 ] || die "请使用 root 权限运行：sudo bash $0 --pwd"
+  reset_root_password
+  exit 0
+fi
+
 # ------------------------------ 0. 前置检查 ----------------------------------
 [ "$(id -u)" -eq 0 ] || die "请使用 root 权限运行：sudo bash $0"
 [ -f /etc/os-release ] || die "未找到 /etc/os-release，无法识别操作系统"
@@ -105,9 +230,9 @@ OS_VERSION_ID="${VERSION_ID:-}"
 log_info "检测到操作系统：${OS_ID} ${OS_VERSION_ID}，架构：${MINIO_ARCH}"
 
 case "${OS_ID}" in
-  centos|rhel|rocky|almalinux|ol) OS_FAMILY="yum" ;;
-  ubuntu|debian)                   OS_FAMILY="apt" ;;
-  *) die "不支持的操作系统：${OS_ID}（仅支持 CentOS/RHEL 系与 Ubuntu/Debian 系）" ;;
+  centos|rhel|rocky|almalinux|ol|kylin|openeuler|anolis|uos|euler) OS_FAMILY="yum" ;;
+  ubuntu|debian)                                                 OS_FAMILY="apt" ;;
+  *) die "不支持的操作系统：${OS_ID}（仅支持 CentOS/RHEL 系、麒麟/欧拉/龙蜥等国产 RHEL 系与 Ubuntu/Debian 系）" ;;
 esac
 
 install_missing_deps() {
@@ -211,6 +336,57 @@ try_download_minio() {
   return 1
 }
 
+find_local_minio_tarball() {
+  local dir f
+  for dir in "${SCRIPT_DIR}" "/usr/local/src" "/root"; do
+    [ -d "${dir}" ] || continue
+    # 优先匹配与目标架构一致的包名，再兜底任意 minio 压缩包
+    for f in "${dir}"/minio*linux-"${MINIO_ARCH}"*.tar.gz "${dir}"/minio*linux-"${MINIO_ARCH}"*.tgz; do
+      [ -f "${f}" ] && { printf '%s\n' "${f}"; return 0; }
+    done
+    for f in "${dir}"/minio*.tar.gz "${dir}"/minio*.tgz; do
+      [ -f "${f}" ] && { printf '%s\n' "${f}"; return 0; }
+    done
+  done
+  return 1
+}
+
+try_install_minio_from_tarball() {
+  local tarball tmpdir bin
+  tarball="${MINIO_TARBALL:-$(find_local_minio_tarball || true)}"
+  [ -n "${tarball}" ] || return 1
+  if [ ! -f "${tarball}" ]; then
+    log_warn "MINIO_TARBALL 指向的文件不存在：${tarball}"
+    return 1
+  fi
+  case "${tarball}" in
+    *linux-*)
+      case "${tarball}" in
+        *linux-"${MINIO_ARCH}"*) ;;
+        *) log_warn "本地压缩包 ${tarball} 的架构与目标架构 ${MINIO_ARCH} 不一致，跳过"; return 1 ;;
+      esac
+      ;;
+  esac
+
+  tmpdir="$(mktemp -d)"
+  if ! tar -xzf "${tarball}" -C "${tmpdir}" 2>/dev/null; then
+    log_warn "解压本地压缩包失败：${tarball}"
+    rm -rf "${tmpdir}"
+    return 1
+  fi
+  bin="$(find "${tmpdir}" -type f -name minio -print -quit)"
+  if [ -z "${bin}" ]; then
+    log_warn "本地压缩包中未找到 minio 可执行文件：${tarball}"
+    rm -rf "${tmpdir}"
+    return 1
+  fi
+  install -m 0755 "${bin}" "${MINIO_BIN_PATH}"
+  rm -rf "${tmpdir}"
+  MINIO_SOURCE_DESC="本地离线压缩包（${tarball}）"
+  log_sub "已从本地压缩包解压安装：${tarball}"
+  return 0
+}
+
 resolve_minio_binary() {
   local candidate=""
   if [ -n "${MINIO_BIN}" ]; then
@@ -237,12 +413,14 @@ resolve_minio_binary() {
       install -m 0755 "${candidate}" "${MINIO_BIN_PATH}"
     fi
     MINIO_SOURCE_DESC="本地离线二进制（${candidate}）"
+  elif try_install_minio_from_tarball; then
+    :  # 已在函数内安装
   elif try_build_minio_from_source; then
     :  # 已在函数内安装
   elif try_download_minio; then
     :  # 已在函数内安装
   else
-    die "无法获取 MinIO 二进制：官方 dl.min.io 已返回 410，且未找到本地二进制/可用的 Go 源码构建环境。请在有网机器按 README 从固定源码 tag 构建后上传到 /usr/local/src/minio，或设置 MINIO_BIN=/path/to/minio 后重试"
+    die "无法获取 MinIO 二进制：官方 dl.min.io 已返回 410，且未找到本地二进制/压缩包/可用的 Go 源码构建环境。请将 minio-*-linux-${MINIO_ARCH}.tar.gz 放到脚本同目录或 /usr/local/src，或设置 MINIO_BIN=/path/to/minio / MINIO_TARBALL=/path/to/minio.tar.gz 后重试"
   fi
 
   chmod 0755 "${MINIO_BIN_PATH}"
@@ -377,22 +555,24 @@ log_sub "数据目录（属主 ${MINIO_USER}:${MINIO_GROUP}）：${MINIO_DATA_DI
 
 # ------------------------------ 4. 写入环境文件 -------------------------------
 log_info "步骤 4/6：配置环境文件 ${MINIO_ENV_FILE} ..."
-read_env_value() {  # $1=key
-  grep -E "^$1=" "${MINIO_ENV_FILE}" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' || true
-}
-
 if [ -f "${MINIO_ENV_FILE}" ]; then
   existing_user="$(read_env_value MINIO_ROOT_USER)"
   existing_pass="$(read_env_value MINIO_ROOT_PASSWORD)"
   [ -n "${existing_user}" ] && MINIO_ROOT_USER="${existing_user}"
   [ -n "${existing_pass}" ] && MINIO_ROOT_PASSWORD="${existing_pass}"
-  log_sub "已存在 ${MINIO_ENV_FILE}，保留现有账号配置（如需重置请先备份并删除该文件）"
+  log_sub "已存在 ${MINIO_ENV_FILE}，保留现有账号配置（如需重置密码请用 --pwd）"
 else
   [ "${#MINIO_ROOT_USER}" -ge 3 ] || die "MINIO_ROOT_USER 长度至少 3 位（MinIO 要求），当前：${MINIO_ROOT_USER}"
-  [ "${#MINIO_ROOT_PASSWORD}" -ge 8 ] || die "MINIO_ROOT_PASSWORD 长度至少 8 位（MinIO 要求），请修改默认密码后重试"
+  if [ -z "${MINIO_ROOT_PASSWORD}" ]; then
+    MINIO_ROOT_PASSWORD="$(gen_random_password)"
+    log_sub "未指定 MINIO_ROOT_PASSWORD，已自动生成随机密码"
+  else
+    [ "${#MINIO_ROOT_PASSWORD}" -ge 8 ] || die "MINIO_ROOT_PASSWORD 长度至少 8 位（MinIO 要求）"
+  fi
   cat > "${MINIO_ENV_FILE}" <<EOF
 # MinIO 环境配置（systemd EnvironmentFile 加载，root 读取）
-# 【生产环境必须修改】下面两个账号密码；密码长度至少 8 位
+# 账号密码：安装时未指定则自动生成随机密码（密码长度至少 8 位）
+# 重置密码：sudo bash install-minio.sh --pwd [新密码]
 MINIO_ROOT_USER=${MINIO_ROOT_USER}
 MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
 # 浏览器控制台开关（默认 on；完全禁用管理界面可改为 off）
@@ -440,22 +620,7 @@ systemctl restart minio
 
 # ------------------------------ 6. 启动并健康检查 ------------------------------
 log_info "步骤 6/6：等待服务就绪并验证..."
-HEALTH_URL="http://127.0.0.1:${MINIO_API_PORT}/minio/health/live"
-WAITED=0
-HEALTH_OK=0
-while :; do
-  CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "${HEALTH_URL}" 2>/dev/null || true)"
-  if [ "${CODE}" = "200" ] && systemctl is-active --quiet minio; then
-    HEALTH_OK=1
-    break
-  fi
-  if [ "${WAITED}" -ge "${WAIT_TIMEOUT}" ]; then
-    break
-  fi
-  sleep 2
-  WAITED=$((WAITED + 2))
-done
-
+wait_minio_healthy
 if [ "${HEALTH_OK}" -ne 1 ]; then
   echo "[ERROR] MinIO 在 ${WAIT_TIMEOUT} 秒内未就绪（健康检查：${HEALTH_URL}），最近日志：" >&2
   journalctl -u minio -n 60 --no-pager 2>&1 || true
@@ -494,8 +659,9 @@ echo "[INFO] MinIO 裸机单机部署完成！"
 echo "[INFO] 版本：${MINIO_VERSION}（来源：${MINIO_SOURCE_DESC}）"
 echo "[INFO] 运行用户：${MINIO_USER}；数据目录：${MINIO_DATA_DIR}；配置目录：${MINIO_CONF_DIR}"
 echo "[INFO] S3 API   ： http://${LOCAL_IP}:${MINIO_API_PORT}"
-echo "[INFO] Console  ： http://${LOCAL_IP}:${MINIO_CONSOLE_PORT}（账号 ${MINIO_ROOT_USER}，密码见 ${MINIO_ENV_FILE}）"
+echo "[INFO] Console  ： http://${LOCAL_IP}:${MINIO_CONSOLE_PORT}（账号 ${MINIO_ROOT_USER}，密码 ${MINIO_ROOT_PASSWORD}）"
+echo "[INFO] 密码管理 ： sudo bash ${0} --pwd [新密码]（省略新密码则随机生成）"
 echo "[INFO] 服务管理 ： systemctl status minio | restart minio | journalctl -u minio -f"
 echo "[INFO] 健康检查 ： curl -fsS ${HEALTH_URL}"
-echo "[INFO] 安全提示 ：已归档社区版不再接收安全更新，请修改默认口令并仅在内网开放 9000/9001"
+echo "[INFO] 安全提示 ：已归档社区版不再接收安全更新，请妥善保存登录口令并仅在内网开放 9000/9001"
 echo "=============================================================="

@@ -91,7 +91,7 @@ sudo MINIO_BIN=/usr/local/src/minio MC_BIN=/usr/local/src/mc bash install-minio.
 2. 按优先级准备 `minio`（与可选 `mc`）二进制并校验版本；
 3. 创建无登录系统用户 `minio`；
 4. 创建数据目录 `/var/lib/minio/data` 与配置目录 `/etc/minio`；
-5. 生成 `/etc/minio/minio.env`（权限 0640 root:minio，含 `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` / `MINIO_BROWSER`）；
+5. 生成 `/etc/minio/minio.env`（权限 0640 root:minio，含 `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` / `MINIO_BROWSER`；未指定 `MINIO_ROOT_PASSWORD` 时自动生成 20 位随机密码并在安装结果中打印）；
 6. 写入 `/etc/systemd/system/minio.service`（兼容 CentOS 7 systemd 219），`enable` + `restart`；
 7. 等待 `http://127.0.0.1:9000/minio/health/live` 返回 200，并在有 `mc` 时做 alias/mb/cp/cat 读写校验。
 
@@ -102,13 +102,30 @@ sudo MINIO_BIN=/usr/local/src/minio MC_BIN=/usr/local/src/mc bash install-minio.
 | `MINIO_BIN` / `MC_BIN` | 自动探测 `/usr/local/src/minio`、`/usr/local/src/mc` | 离线二进制路径 |
 | `MINIO_VERSION` | `RELEASE.2025-10-15T17-29-55Z` | 固定源码 tag |
 | `MINIO_ROOT_USER` | `minioadmin` | root 账号（至少 3 位，生产修改） |
-| `MINIO_ROOT_PASSWORD` | `ChangeMe_123` | root 密码（**至少 8 位，投产必须修改**） |
+| `MINIO_ROOT_PASSWORD` | 安装时随机生成（20 位字母数字） | root 密码；显式指定时**至少 8 位**，后期可用 `--pwd` 重置 |
 | `MINIO_API_PORT` | `9000` | S3 API 端口 |
 | `MINIO_CONSOLE_PORT` | `9001` | Console 端口 |
 | `MINIO_DATA_DIR` | `/var/lib/minio/data` | 数据目录 |
 | `WAIT_TIMEOUT` | `90` | 等待健康检查超时（秒） |
 
-> 已存在 `/etc/minio/minio.env` 时脚本会保留现有账号密码（不覆盖）；如需重置请先备份并删除该文件。
+> 已存在 `/etc/minio/minio.env` 时脚本会保留现有账号密码（不覆盖）；如需重置密码请使用 `--pwd`（见下）。
+
+### 重置 / 设置密码（`--pwd`）
+
+```bash
+sudo bash install-minio.sh --pwd            # 随机生成新密码并重启服务
+sudo bash install-minio.sh --pwd 新密码      # 设置为指定密码（至少 8 位）
+sudo bash install-minio.sh --help           # 查看用法
+```
+
+`--pwd` 只更新 `/etc/minio/minio.env` 中的 `MINIO_ROOT_PASSWORD`（保留文件属主与权限），随后 `systemctl restart minio` 并等待健康检查通过，不重跑安装流程。
+
+注意事项：
+- 需 root 执行，且机器上已存在 `/etc/minio/minio.env`（未安装会提示先安装）；
+- 指定密码至少 8 位，建议只用字母数字（避免空格/引号等 systemd `EnvironmentFile` 解析问题）；省略新密码时自动生成的随机密码只含字母数字；
+- 只重置密码，不修改账号 `MINIO_ROOT_USER`、数据目录与已有数据；
+- 非默认端口安装的实例，重置时需带上相同的 `MINIO_API_PORT`（默认 9000），否则健康检查地址不一致；
+- 重置后使用旧密码的 `mc` 客户端/应用需同步更新凭据。
 
 ## 3. 验证与管理
 
@@ -118,9 +135,10 @@ minio --version
 curl -fsS http://127.0.0.1:9000/minio/health/live && echo live-ok
 journalctl -u minio -n 100 --no-pager
 
-# S3 读写（/usr/local/bin/mc）
+# S3 读写（/usr/local/bin/mc；账号密码从 /etc/minio/minio.env 读取）
 MC_CONFIG_DIR=/tmp/.mc bash -c '
-  mc alias set local http://127.0.0.1:9000 minioadmin ChangeMe_123
+  . /etc/minio/minio.env
+  mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"
   mc mb local/demo
   echo hello-minio > /tmp/hello.txt
   mc cp /tmp/hello.txt local/demo/hello.txt
@@ -150,6 +168,6 @@ sudo rm -f /etc/systemd/system/minio.service && sudo systemctl daemon-reload
 ## 5. 注意事项
 
 - 社区版已归档不再接收安全更新；默认明文 HTTP 仅适合内网，生产建议前置 TLS 反向代理并限制来源；
-- 修改账号密码需编辑 `/etc/minio/minio.env` 后 `systemctl restart minio`；
+- 重置密码优先用 `sudo bash install-minio.sh --pwd [新密码]`（自动更新 `/etc/minio/minio.env`、重启并做健康检查）；手工编辑 `/etc/minio/minio.env` 后需 `systemctl restart minio`；
 - 升级前请完整备份 `/var/lib/minio/data` 与 `/etc/minio`；
 - 真机测试记录见 [`docs/etcd-minio-test-report.md`](../../docs/etcd-minio-test-report.md)。
