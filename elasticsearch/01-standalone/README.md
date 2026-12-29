@@ -57,7 +57,7 @@ sudo ES_SECURITY_MODE=insecure bash install-elasticsearch.sh
 7. 安装到 `/opt/elasticsearch`（替换旧二进制，保留 `/var/lib/elasticsearch` 数据）；
 8. 复制包内 `config/` 到 `/etc/elasticsearch/`（含 `jvm.options`、`log4j2.properties` 等），按模板生成 `/etc/elasticsearch/elasticsearch.yml`，写入 `/etc/elasticsearch/jvm.options.d/heap.options`（`ES_HEAP_OPTS`）；
 9. 按安全模式配置：
-   - **secure（默认）**：生成或复用自签 CA（`/etc/elasticsearch/ca/ca.key`，`0600 root:root`）与节点证书（`/etc/elasticsearch/certs/ca.crt`、`node.crt`、`node.key`，`0640 root:elasticsearch`），向 `elasticsearch.yml` 追加 HTTP/transport TLS 与 security 配置块，写入 `/etc/elasticsearch/security.env`；
+   - **secure（默认）**：生成或复用自签 CA（`/etc/elasticsearch/ca/ca.key`，`0600 root:root`；`ca/` 目录 `root:elasticsearch 0750`）与节点证书（`/etc/elasticsearch/certs/ca.crt`、`node.crt`、`node.key`，`0640 root:elasticsearch`），向 `elasticsearch.yml` 追加 HTTP/transport TLS 与 security 配置块，写入 `/etc/elasticsearch/security.env`；
    - **insecure**：向 `elasticsearch.yml` 追加 `xpack.security.enabled: false` 配置块并写入 `security.env`（仅隔离内网/测试）；
 10. 配置目录 `root:elasticsearch 0750`、配置文件 `0640`；临时允许配置目录组写，以 `elasticsearch` 用户预创建 `/etc/elasticsearch/elasticsearch.keystore`（`elasticsearch:elasticsearch 0660`）并恢复目录 `0750`（ES 9.x 启动时若缺少 keystore 会试图在配置目录写临时文件，而目录不可写会报 exit code 78）；
 11. 创建 `/var/lib/elasticsearch`（数据）与 `/var/log/elasticsearch`（日志），属主 `elasticsearch:elasticsearch`，权限 `0750`；
@@ -165,7 +165,7 @@ sudo ES_NODE_NAME=es-test-1 ELASTICSEARCH_TARBALL=/usr/local/src/elasticsearch-9
 | `/etc/elasticsearch/credentials.env` | **仅 secure 模式生成**：`ES_ELASTIC_USER/PASSWORD`、`ES_KIBANA_SYSTEM_USER/PASSWORD`，`0600 root:root`；请备份并妥善保管 |
 | `/etc/elasticsearch/certs/ca.crt` | 自签 CA 证书（`root:elasticsearch 0640`）；客户端/Kibana 需信任该 CA |
 | `/etc/elasticsearch/certs/node.crt`、`node.key` | 节点证书/私钥（`root:elasticsearch 0640`，SAN 含 `localhost`、主机名、`127.0.0.1` 与本机 IPv4） |
-| `/etc/elasticsearch/ca/ca.key` | CA 私钥（`root:root 0600`，目录 `0700`）；仅用于重签证书，请严格保护/备份 |
+| `/etc/elasticsearch/ca/ca.key` | CA 私钥（`root:root 0600`，所在目录 `root:elasticsearch 0750`）；仅用于重签证书，请严格保护/备份 |
 | `/var/lib/elasticsearch` | 数据目录 `path.data`，`elasticsearch:elasticsearch 0750`；重复安装保留 |
 | `/var/log/elasticsearch` | 日志目录 `path.logs`，`elasticsearch:elasticsearch 0750` |
 | `/etc/systemd/system/elasticsearch.service` | systemd 单元（`User/Group=elasticsearch`、`ES_PATH_CONF=/etc/elasticsearch`、`ExecStart=/opt/elasticsearch/bin/elasticsearch`、`LimitNOFILE=65535`、`LimitNPROC=4096`、`TimeoutStartSec=120`、`Restart=on-failure`、`RestartSec=10`、`SuccessExitStatus=143`） |
@@ -395,7 +395,16 @@ sudo systemctl start elasticsearch
 - **端口冲突**：同一台机器不要同时运行裸机单机与 Docker 单机/集群（都会占用宿主机 `9200`；集群的 `es1` 也映射 `9200`）。
 - **单机发现模式限制**：`discovery.type: single-node` 只能作为单节点运行，不能直接改成集群成员；如需集群请参考 `../03-cluster/` 或多节点部署改法。
 - **数据目录权限**：`/var/lib/elasticsearch`、`/var/log/elasticsearch` 必须为 `elasticsearch:elasticsearch` 且可写（`0750`）；若手动修改目录或从备份恢复，请重新 `chown -R elasticsearch:elasticsearch`。
-- **配置文件权限**：`/etc/elasticsearch` 为 `root:elasticsearch 0750`，配置文件 `0640`（组不可写）；`certs/` 为 `root:elasticsearch 0750`（证书/私钥 `0640`）；`ca/` 为 `root:root 0700`（`ca.key` `0600`）；Elasticsearch 以 `elasticsearch` 用户运行，禁止 root 启动。
+- **配置文件权限**：`/etc/elasticsearch` 为 `root:elasticsearch 0750`，配置文件 `0640`（组不可写）；`certs/` 为 `root:elasticsearch 0750`（证书/私钥 `0640`）；`ca/` 为 `root:elasticsearch 0750`（`ca.key` `0600 root:root`，仅 root 可读）；Elasticsearch 以 `elasticsearch` 用户运行，禁止 root 启动。
+- **启动报 `failed to start watching users file` / `AccessDeniedException: /etc/elasticsearch/ca`**：ES 9.6 的 `FileUserPasswdStore` 会递归监听整个配置目录（含 `ca/` 子目录），ES 进程需能列出 `ca/` 目录；若 `ca/` 为 `root:root 0700`（旧版脚本生成），服务启动失败。修复命令：
+  ```bash
+  sudo chown root:elasticsearch /etc/elasticsearch/ca
+  sudo chmod 0750 /etc/elasticsearch/ca
+  sudo chown root:root /etc/elasticsearch/ca/ca.key
+  sudo chmod 0600 /etc/elasticsearch/ca/ca.key
+  sudo systemctl restart elasticsearch
+  ```
+  或直接重新执行 `sudo bash security-mode.sh secure`（会自动修复目录权限并继续初始化强口令）。
 - **启动报 `exit code 78` / `unable to create temporary keystore`**：ES 9.x 首次启动若配置目录缺少 `elasticsearch.keystore`，会尝试在配置目录创建临时 keystore，但 `root:elasticsearch 0750` 下 `elasticsearch` 用户无写权限。安装脚本已预创建该文件（临时 `0770` 创建后恢复 `0750`）；若手工部署，请以 `elasticsearch` 用户执行：`chmod 0770 /etc/elasticsearch && runuser -u elasticsearch -- env ES_PATH_CONF=/etc/elasticsearch /opt/elasticsearch/bin/elasticsearch-keystore create && chmod 0750 /etc/elasticsearch`。
 - **`elasticsearch-reset-password` 使用**：脚本在 secure 安装/切换时以 `elasticsearch` 用户调用该工具初始化/重置内置用户密码（临时允许配置目录组写，完成后恢复 `0750`）；如需手工重置：
   `sudo -u elasticsearch env ES_PATH_CONF=/etc/elasticsearch /opt/elasticsearch/bin/elasticsearch-reset-password --url https://127.0.0.1:9200 -u elastic -i`（需确保配置目录对该用户可写或按其提示操作，并同步更新 `credentials.env`）。

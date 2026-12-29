@@ -98,8 +98,11 @@ es_security_generate_strong_password() {
 
 es_security_fix_cert_permissions() {
   if [ -d "${ES_CA_DIR}" ]; then
-    chown root:root "${ES_CA_DIR}"
-    chmod 0700 "${ES_CA_DIR}"
+    # ES 9.6 FileUserPasswdStore 会递归监听整个配置目录（含 ca/ 子目录）；
+    # 目录需对 elasticsearch 组可读可进入，否则启动报 AccessDeniedException。
+    # CA 私钥仍保持 root:root 0600，elasticsearch 仅能列目录、无法读取私钥。
+    chown root:elasticsearch "${ES_CA_DIR}"
+    chmod 0750 "${ES_CA_DIR}"
   fi
   if [ -f "${ES_CA_KEY}" ]; then
     chown root:root "${ES_CA_KEY}"
@@ -221,7 +224,7 @@ EOF
     error "生成 Elasticsearch TLS 证书失败（请检查系统 openssl 版本/权限）"
   fi
 
-  install -d -m 0700 -o root -g root "${ES_CA_DIR}"
+  install -d -m 0750 -o root -g elasticsearch "${ES_CA_DIR}"
   install -d -m 0750 -o root -g elasticsearch "${ES_CERTS_DIR}"
   install -m 0600 -o root -g root "${tmpdir}/ca.key" "${ES_CA_KEY}" || { rm -rf "${tmpdir}"; umask "${old_umask}"; error "安装 CA 私钥失败：${ES_CA_KEY}"; }
   install -m 0640 -o root -g elasticsearch "${tmpdir}/ca.crt" "${ES_CA_CERT}" || { rm -rf "${tmpdir}"; umask "${old_umask}"; error "安装 CA 证书失败：${ES_CA_CERT}"; }

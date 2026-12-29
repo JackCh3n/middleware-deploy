@@ -605,7 +605,7 @@ if [ "${ES_SECURITY_MODE}" = "secure" ]; then
     systemctl status elasticsearch --no-pager -l 2>&1 | tail -n 30 || true
     echo "[ERROR] journalctl -u elasticsearch -n 80 --no-pager：" >&2
     journalctl -u elasticsearch -n 80 --no-pager 2>&1 || true
-    echo "[ERROR] 建议检查：配置 ${CONF_FILE} 中 xpack.security.http.ssl 配置；证书权限（certs/ root:elasticsearch 0750，文件 0640；ca/ca.key root:root 0600）；端口 ${ES_HTTP_PORT}/${ES_TRANSPORT_PORT}；vm.max_map_count；日志 ${ES_LOG_DIR}" >&2
+    echo "[ERROR] 建议检查：配置 ${CONF_FILE} 中 xpack.security.http.ssl 配置；证书权限（certs/ root:elasticsearch 0750，文件 0640；ca/ root:elasticsearch 0750，ca/ca.key root:root 0600）；端口 ${ES_HTTP_PORT}/${ES_TRANSPORT_PORT}；vm.max_map_count；日志 ${ES_LOG_DIR}" >&2
     exit 1
   fi
   info "Elasticsearch HTTPS 已就绪，开始初始化 elastic / kibana_system 强口令..."
