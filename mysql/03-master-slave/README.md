@@ -4,8 +4,25 @@
 从库只读（read_only）+ 4 线程并行回放。**注意：不要在两个从库的 my.cnf 里开启 `super_read_only`**——实测它会阻断官方 mysql 镜像的首次初始化（8.0 实测复现；8.4 镜像仍建议保持同样规避）（`ERROR 1290`，root 密码设置失败），详见「已知问题」。
 
 > 安全提醒：`docker-compose.yml` 的 3 处 `MYSQL_ROOT_PASSWORD` 与
-> `setup-replication.sh` / `verify.sh` 顶部的 `ROOT_PASS`、`REPL_PASS`
-> 默认均为 `ChangeMe_123`，上线前必须修改且保持一致。
+> `.env` 中的 `ROOT_PASS`、`REPL_PASS`（被 `setup-replication.sh` / `verify.sh` / 上层 `manage.sh` 读取）默认均为 `ChangeMe_123`，上线前必须修改且 `ROOT_PASS` 保持与 compose 一致。
+
+## 镜像与下载页
+
+- MySQL 官方下载页：`https://dev.mysql.com/downloads/mysql/`
+- MySQL 官方 Docker 镜像页：`https://hub.docker.com/_/mysql`
+- 本方案固定镜像：`mysql:8.4.13`（禁止 `latest`；官方多架构镜像，提供 `linux/amd64` 与 `linux/arm64` 变体，可用 `docker manifest inspect mysql:8.4.13` 确认）
+- 完整官方下载地址（含 Linux Generic `mysql-8.4.13-linux-glibc2.28-x86_64.tar.xz` 与 `...-aarch64.tar.xz`、YUM/APT 官方仓库地址）见 [`../README.md`](../README.md)「官方下载地址与架构支持」
+- 离线镜像准备：
+
+```bash
+# 联网机器（x86_64；ARM64 主机/目标可加 --platform linux/arm64）
+docker pull mysql:8.4.13
+docker save -o mysql-8.4.13.tar mysql:8.4.13
+
+# 离线机器
+docker load -i mysql-8.4.13.tar
+docker images | grep '^mysql'        # 应存在 mysql 8.4.13
+```
 
 ## 架构图
 
@@ -38,7 +55,7 @@
 ## 执行顺序
 
 ```bash
-# 1. 按需修改 setup-replication.sh / verify.sh 顶部密码变量与 compose 中的密码
+# 1. 修改同目录 .env（ROOT_PASS / REPL_PASS）并同步 docker-compose.yml 中的密码
 # 2. 一键搭建（启动容器 -> 建复制账号 -> 配置并启动复制 -> 状态检查）
 bash setup-replication.sh
 # 3. 数据级核对（建库建表插数 -> 两从库行数比对）
@@ -131,4 +148,4 @@ stat -c '%a %n' conf/*.my.cnf     # 必须是 644/640，不能是 666/664 带 o+
 本方案默认异步复制。如需增强为主库提交前至少一个从库确认收到 binlog，
 开启 SQL 见 `conf/master.my.cnf` 与 `conf/slave1.my.cnf` / `conf/slave2.my.cnf`
 文件内注释（INSTALL PLUGIN + SET GLOBAL + 持久化方法），完整说明见
-`../../README.md` 的「半同步复制开启方法」章节。
+`../README.md` 的「半同步复制开启方法」章节。

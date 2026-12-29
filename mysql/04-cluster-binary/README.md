@@ -61,7 +61,31 @@
    - EL8/EL9、Ubuntu 22.04/24.04：安装 MySQL 8.4 LTS 官方源（与 `01-standalone` 一致）；
    - EL7、Ubuntu 20.04：自动回退 MySQL 8.0 兼容分支（已 EOL，仅存量系统过渡）；
    - 银河麒麟 V10：默认使用 MySQL 8.4 的 `el/8` 源（可用 `MYSQL_EL_REPO_MAJOR=7|8|9` 覆盖），如环境不兼容请在离线镜像/手工安装 MySQL 后重跑脚本；
-7. 离线环境：可提前在本地配置 MySQL yum/apt 镜像源，或先安装好 MySQL 服务端再执行脚本（已安装服务端时脚本跳过软件源配置）。官方下载页：`https://dev.mysql.com/downloads/mysql/`；官方仓库页：`https://dev.mysql.com/downloads/repo/yum/`（YUM）、`https://dev.mysql.com/downloads/repo/apt/`（APT）；官方提供 x86_64 与 ARM64（aarch64）平台包/仓库，离线请按目标系统架构准备本地镜像或安装包。
+7. 离线环境：可提前在本地配置 MySQL yum/apt 镜像源，或先安装好 MySQL 服务端再执行脚本（已安装服务端时脚本跳过软件源配置）。官方下载地址见下方 3.1，离线请按目标系统架构准备本地镜像或安装包。
+
+### 3.1 官方下载地址与架构支持
+
+- 官方下载页：`https://dev.mysql.com/downloads/mysql/`
+- 官方仓库页面：YUM `https://dev.mysql.com/downloads/repo/yum/`、APT `https://dev.mysql.com/downloads/repo/apt/`
+- 官方 Linux Generic 通用包（**同时提供 x86_64 与 ARM64/aarch64**；需 glibc 2.28+）：
+
+| 架构 | 文件名 | 官方直链 | 大小 | MD5（官方 `.md5`） |
+| --- | --- | --- | --- | --- |
+| x86_64 | `mysql-8.4.13-linux-glibc2.28-x86_64.tar.xz` | `https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13-linux-glibc2.28-x86_64.tar.xz` | `834,116,500` 字节 | `a9df9b2879009eb0bfdb9ece3315a3b1` |
+| ARM64（aarch64） | `mysql-8.4.13-linux-glibc2.28-aarch64.tar.xz` | `https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13-linux-glibc2.28-aarch64.tar.xz` | `823,781,920` 字节 | `93961907cdc7b106e5082399ce13ad54` |
+
+- 官方源直链与仓库：
+  - EL8 社区源 RPM：`https://dev.mysql.com/get/mysql84-community-release-el8-3.noarch.rpm`
+  - EL9 社区源 RPM：`https://dev.mysql.com/get/mysql84-community-release-el9-4.noarch.rpm`
+  - EL7 兼容源 RPM（8.0，已 EOL）：`https://dev.mysql.com/get/mysql80-community-release-el7-11.noarch.rpm`
+  - YUM 8.4 仓库：`https://repo.mysql.com/yum/mysql-8.4-community/el/8/`、`.../el/9/`（均有 `x86_64/` 与 `aarch64/` 目录；Kylin V10 默认使用 `el/8`）
+  - APT GPG 公钥：`https://repo.mysql.com/RPM-GPG-KEY-mysql-2025`；APT 8.4 仓库：`https://repo.mysql.com/apt/ubuntu`（`jammy`/`noble` 的 `mysql-8.4-lts` 组件，**当前仅提供 `amd64` 包，`binary-arm64` 不存在**）
+- 架构支持：
+  - EL8/EL9 x86_64 与 aarch64：官方 YUM 源均可用；
+  - 银河麒麟 V10（x86_64/aarch64）：默认 `el/8` 官方源（`MYSQL_EL_REPO_MAJOR=7|8|9` 可调）；
+  - Ubuntu 22.04/24.04 x86_64：官方 APT 源可用；
+  - Ubuntu 22.04/24.04 ARM64：官方 APT 仓库未提供 aarch64 包，脚本会提前报错退出；请使用上表 `aarch64` Generic 通用包手动部署（或用 EL8/EL9 aarch64 节点）；
+  - EL7、Ubuntu 20.04：脚本自动回退 MySQL 8.0 兼容分支（已 EOL，仅存量系统过渡）。
 
 ## 4. 三台部署与建立复制
 
