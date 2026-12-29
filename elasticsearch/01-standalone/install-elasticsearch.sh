@@ -4,13 +4,17 @@
 #
 # 版本：默认 Elasticsearch 9.6.0（官方 tarball 自带 JDK，无需系统 Java）
 # 架构：支持 x86_64 / aarch64（官方下载页：https://www.elastic.co/downloads/elasticsearch ）
+# 安全：默认 secure 模式（HTTP TLS + transport TLS + 强口令，自签 CA/证书 + elastic/kibana_system 随机强密码）；
+#       显式设置 ES_SECURITY_MODE=insecure 时切换为无认证、明文 HTTP（仅隔离内网/测试环境）；
+#       安装后可用 ./manage.sh single security secure|insecure 切换。
 # 流程：系统/依赖检查 → 检查/设置 vm.max_map_count（262144）→ 定位或下载 tarball
 #       → SHA512/完整性校验 → 解压到临时目录（忽略旧时间戳 stderr 警告，检查退出码与结果）
 #       → 停止旧服务并检查端口 → 创建无登录系统用户 elasticsearch
 #       → 安装到 /opt/elasticsearch（重复安装保留数据）→ 复制包内 config/ 到 /etc/elasticsearch/
-#       → 生成 elasticsearch.yml 与 jvm.options.d/heap.options（root:elasticsearch 0750/0640）
+#       → 生成 elasticsearch.yml（追加安全配置块）与 jvm.options.d/heap.options（root:elasticsearch 0750/0640）
+#       → secure 模式生成/复用自签 CA 与节点证书（/etc/elasticsearch/certs、/etc/elasticsearch/ca）
 #       → 创建 /var/lib/elasticsearch 与 /var/log/elasticsearch（elasticsearch:elasticsearch 0750）
-#       → 安装 systemd 服务并 enable + restart → 等待 health green/yellow（最多 120s）
+#       → 安装 systemd 服务并 enable + restart → secure 模式等待 HTTPS 就绪并设置强口令/凭据 → health 校验
 #       → 版本校验（curl 根端点 version.number=9.6.0）→ 测试索引创建/写入/读取/删除 → 汇总
 #
 # 用法：
@@ -25,6 +29,9 @@
 # 支持的环境变量：
 #   ES_VER=9.6.0                     目标版本（也接受 v9.6.0，脚本自动去掉 v 前缀）
 #   ES_ARCH=<uname -m>               目标架构：x86_64 / aarch64（也接受 amd64 / arm64）
+#   ES_SECURITY_MODE=secure          安全模式：secure（默认，TLS + 强口令）| insecure（无认证明文 HTTP，仅测试）
+#   ES_ELASTIC_PASSWORD=...          可选：自定义 elastic 用户密码（secure 模式；未设置则生成 24 位随机强密码）
+#   ES_KIBANA_SYSTEM_PASSWORD=...    可选：自定义 kibana_system 用户密码（secure 模式；未设置则生成随机强密码）
 #   ELASTICSEARCH_TARBALL=/path/x.tar.gz  指定本地安装包（最高优先级；ES_TARBALL 为兼容别名）
 #   ES_TARBALL=/path/x.tar.gz        指定本地安装包（别名）
 #   ELASTICSEARCH_DOWNLOAD_URL=https://...  覆盖下载地址（例如内网镜像）
@@ -32,19 +39,22 @@
 #   ELASTICSEARCH_SKIP_CHECKSUM=1    跳过 SHA512 校验（仍会做 tar 完整性检查）
 #   ES_CLUSTER_NAME=middleware-es    集群名
 #   ES_NODE_NAME=es-node-1           节点名
-#   ES_HTTP_HOST=0.0.0.0             HTTP 监听地址（network.host）
-#   ES_HTTP_PORT=9200                HTTP 端口
+#   ES_HTTP_HOST=0.0.0.0             HTTP/HTTPS 监听地址（network.host）
+#   ES_HTTP_PORT=9200                HTTP/HTTPS 端口
 #   ES_TRANSPORT_PORT=9300           内部 transport 端口
 #   ES_HEAP_OPTS="-Xms512m -Xmx512m" JVM 堆参数（写入 jvm.options.d/heap.options）
 #   ES_DATA_DIR=/var/lib/elasticsearch  数据目录
 #   ES_LOG_DIR=/var/log/elasticsearch   日志目录
-#   WAIT_TIMEOUT=120                 等待健康检查超时（秒）
+#   WAIT_TIMEOUT=120                 等待就绪/设置密码超时（秒）
 # =============================================================================
 set -euo pipefail
 
 # ------------------------------ 常量与路径 -----------------------------------
 ES_VER="${ES_VER:-9.6.0}"
 ES_ARCH_RAW="${ES_ARCH:-$(uname -m)}"
+ES_SECURITY_MODE="${ES_SECURITY_MODE:-secure}"
+ES_ELASTIC_PASSWORD="${ES_ELASTIC_PASSWORD:-}"
+ES_KIBANA_SYSTEM_PASSWORD="${ES_KIBANA_SYSTEM_PASSWORD:-}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-120}"
 MAX_MAP_COUNT="262144"
 MAX_MAP_COUNT_FILE="/etc/sysctl.d/99-elasticsearch.conf"
@@ -60,6 +70,9 @@ ES_HTTP_PORT="${ES_HTTP_PORT:-9200}"
 ES_TRANSPORT_PORT="${ES_TRANSPORT_PORT:-9300}"
 ES_DATA_DIR="${ES_DATA_DIR:-/var/lib/elasticsearch}"
 ES_LOG_DIR="${ES_LOG_DIR:-/var/log/elasticsearch}"
+ES_SECURITY_ENV_FILE="${CONF_DIR}/security.env"
+ES_CREDENTIALS_FILE="${CONF_DIR}/credentials.env"
+ES_CA_CERT="${CONF_DIR}/certs/ca.crt"
 if [ -z "${ES_HEAP_OPTS:-}" ]; then
   ES_HEAP_OPTS="-Xms512m -Xmx512m"
 fi
@@ -72,6 +85,10 @@ WORK_TMP=""
 CLEAN_INDEX=""
 PROBE_HOST="127.0.0.1"
 PROBE_BASE="http://127.0.0.1:9200"
+API_BASE=""
+API_CA=""
+API_USER=""
+API_PASS=""
 
 info()  { echo "[INFO] $*"; }
 warn()  { echo "[WARN] $*"; }
@@ -90,6 +107,21 @@ run_timeout() {  # $1=超时秒，其余为命令；避免 curl/tar 等异常时
 # 定位脚本所在目录（查找同目录的 elasticsearch.yml / elasticsearch.service / 离线 tarball）
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+[ -f "${SCRIPT_DIR}/es-security-lib.sh" ] || error "未找到安全公共库：${SCRIPT_DIR}/es-security-lib.sh"
+# shellcheck disable=SC1091
+. "${SCRIPT_DIR}/es-security-lib.sh"
+
+api_curl() {  # 使用当前安全模式的 API 调用（insecure：无认证 HTTP；secure：HTTPS+CA+elastic 认证）
+  local -a opts=(-fsS --noproxy '*')
+  if [ -n "${API_CA}" ]; then
+    opts+=(--cacert "${API_CA}")
+  fi
+  if [ -n "${API_USER}" ]; then
+    opts+=(--user "${API_USER}:${API_PASS}")
+  fi
+  run_timeout 30 curl "${opts[@]}" "$@"
+}
+
 json_status() {  # 从 _cluster/health 单行 JSON 提取 status
   printf '%s' "$1" | sed -n 's/.*"status"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' | head -n 1
 }
@@ -103,7 +135,9 @@ json_version_number() {  # 从根端点 JSON 提取 version.number（根端点�
 cleanup() {
   if [ -n "${CLEAN_INDEX}" ]; then
     echo "[INFO] 清理测试索引：${CLEAN_INDEX}" >&2
-    run_timeout 20 curl -fsS --noproxy '*' -X DELETE "${PROBE_BASE}/${CLEAN_INDEX}" >/dev/null 2>&1 || true
+    if [ -n "${API_BASE}" ]; then
+      api_curl -X DELETE "${API_BASE}/${CLEAN_INDEX}" >/dev/null 2>&1 || true
+    fi
     CLEAN_INDEX=""
   fi
   if [ -n "${WORK_TMP}" ] && [ -d "${WORK_TMP}" ]; then
@@ -121,6 +155,13 @@ cleanup() {
 ES_VER="${ES_VER#v}"
 if ! printf '%s' "${ES_VER}" | grep -Eq '^[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.]+)?$'; then
   error "ES_VER 格式无效：${ES_VER}（示例：9.6.0）"
+fi
+
+ES_SECURITY_MODE="$(es_security_normalize_mode "${ES_SECURITY_MODE}")" \
+  || error "ES_SECURITY_MODE 无效：${ES_SECURITY_MODE:-未设置}（可选 secure | insecure）"
+if [ "${ES_SECURITY_MODE}" = "secure" ]; then
+  [ -n "${ES_ELASTIC_PASSWORD}" ] && es_security_validate_password "${ES_ELASTIC_PASSWORD}" "ES_ELASTIC_PASSWORD"
+  [ -n "${ES_KIBANA_SYSTEM_PASSWORD}" ] && es_security_validate_password "${ES_KIBANA_SYSTEM_PASSWORD}" "ES_KIBANA_SYSTEM_PASSWORD"
 fi
 
 if ! printf '%s' "${ES_CLUSTER_NAME}" | grep -Eq '^[A-Za-z0-9._-]+$'; then
@@ -236,19 +277,19 @@ install_packages() {
 
 ensure_base_tools() {
   local missing=() pkg_list=() c
-  for c in tar sed grep sha512sum useradd groupadd find gzip curl install mktemp; do
+  for c in tar sed grep sha512sum useradd groupadd find gzip curl install mktemp openssl; do
     if ! command -v "${c}" >/dev/null 2>&1; then
       missing+=("${c}")
     fi
   done
   if [ "${#missing[@]}" -eq 0 ]; then
-    info "基础依赖检查通过（tar/sed/grep/sha512sum/useradd/groupadd/gzip/find/curl），不访问软件源"
+    info "基础依赖检查通过（tar/sed/grep/sha512sum/useradd/groupadd/gzip/find/curl/openssl），不访问软件源"
     return 0
   fi
   if [ "${PKG_MGR}" = "yum" ]; then
-    pkg_list=(tar gzip sed coreutils findutils grep shadow-utils curl)
+    pkg_list=(tar gzip sed coreutils findutils grep shadow-utils curl openssl)
   else
-    pkg_list=(tar gzip sed coreutils findutils grep passwd curl ca-certificates)
+    pkg_list=(tar gzip sed coreutils findutils grep passwd curl ca-certificates openssl)
   fi
   if ! install_packages "${pkg_list[@]}"; then
     warn "${PKG_MGR} 安装依赖失败（离线环境且缺少 ${missing[*]}）"
@@ -516,32 +557,29 @@ find "${CONF_DIR}" -type d -exec chmod 0750 {} +
 find "${CONF_DIR}" -type f -exec chmod 0640 {} +
 info "配置权限已设置：${CONF_DIR} root:elasticsearch 0750，配置文件 0640（组不可写）"
 
-# ---------- 8.1 预创建 elasticsearch.keystore ----------
+# ---------- 8.1 按安全模式配置 TLS/认证（默认 secure） ----------
+if [ "${ES_SECURITY_MODE}" = "secure" ]; then
+  info "安全模式：secure（HTTP TLS + transport TLS + 强口令）"
+  es_security_generate_certs
+else
+  info "安全模式：insecure（显式关闭认证、明文 HTTP，仅限隔离内网/测试环境）"
+fi
+es_security_apply_config "${ES_SECURITY_MODE}"
+if [ "${ES_SECURITY_MODE}" = "secure" ]; then
+  es_security_fix_cert_permissions
+fi
+# 重复安装时保留既有凭据文件并确保仅 root 可读（不因配置目录递归 chown 泄露给 elasticsearch 组）
+if [ -f "${ES_CREDENTIALS_FILE}" ]; then
+  chown root:root "${ES_CREDENTIALS_FILE}"
+  chmod 0600 "${ES_CREDENTIALS_FILE}"
+fi
+
+# ---------- 8.2 预创建 elasticsearch.keystore ----------
 # Elasticsearch 9.x 启动时若配置目录缺少 elasticsearch.keystore，会尝试在配置目录创建
 # elasticsearch.keystore.tmp 并升级；而配置目录按安全要求为 root:elasticsearch 0750
 # （elasticsearch 用户无写权限），会导致启动报 exit code 78。这里临时允许组写，以
 # elasticsearch 用户预创建 keystore 后恢复目录 0750，后续启动只需读取即可。
-if [ ! -f "${CONF_DIR}/elasticsearch.keystore" ]; then
-  info "预创建 Elasticsearch keystore：${CONF_DIR}/elasticsearch.keystore ..."
-  chmod 0770 "${CONF_DIR}"
-  KEYSTORE_CREATED=0
-  if command -v runuser >/dev/null 2>&1; then
-    if runuser -u elasticsearch -- env ES_PATH_CONF="${CONF_DIR}"          "${INSTALL_DIR}/bin/elasticsearch-keystore" create >/dev/null 2>&1; then
-      KEYSTORE_CREATED=1
-    fi
-  elif command -v su >/dev/null 2>&1; then
-    if su -s /bin/sh elasticsearch -c "ES_PATH_CONF='${CONF_DIR}' '${INSTALL_DIR}/bin/elasticsearch-keystore' create" >/dev/null 2>&1; then
-      KEYSTORE_CREATED=1
-    fi
-  fi
-  chmod 0750 "${CONF_DIR}"
-  if [ "${KEYSTORE_CREATED}" -ne 1 ] || [ ! -f "${CONF_DIR}/elasticsearch.keystore" ]; then
-    error "预创建 elasticsearch.keystore 失败。可手工执行：chmod 0770 ${CONF_DIR} && runuser -u elasticsearch -- env ES_PATH_CONF=${CONF_DIR} ${INSTALL_DIR}/bin/elasticsearch-keystore create && chmod 0750 ${CONF_DIR}"
-  fi
-  chown elasticsearch:elasticsearch "${CONF_DIR}/elasticsearch.keystore"
-  chmod 0660 "${CONF_DIR}/elasticsearch.keystore"
-  info "keystore 预创建完成（elasticsearch:elasticsearch 0660），配置目录权限保持 root:elasticsearch 0750"
-fi
+es_security_ensure_keystore
 
 # ---------- 9. 安装 systemd 服务并启动 ----------
 info "部署 systemd 服务：${SERVICE_FILE}"
@@ -556,42 +594,84 @@ if ! systemctl restart elasticsearch; then
   error "Elasticsearch 服务启动失败，请排查：journalctl -u elasticsearch -n 100 --no-pager"
 fi
 
-# ---------- 10. 等待健康检查 green/yellow（最多 WAIT_TIMEOUT=120 秒） ----------
-info "等待 Elasticsearch 就绪（${PROBE_BASE}/_cluster/health，最多 ${WAIT_TIMEOUT} 秒）..."
+# ---------- 10. 等待就绪 / 安全模式初始化 ----------
 READY=0
 STATUS=""
 HEALTH_BODY=""
-WAIT_START="$(date +%s)"
-while :; do
-  if HEALTH_BODY="$(run_timeout 15 curl -fsS --noproxy '*' "${PROBE_BASE}/_cluster/health?wait_for_status=yellow&timeout=5s" 2>/dev/null)"; then
-    STATUS="$(json_status "${HEALTH_BODY}")"
-    case "${STATUS}" in
-      green|yellow)
-        READY=1
-        break
-        ;;
-    esac
+if [ "${ES_SECURITY_MODE}" = "secure" ]; then
+  info "等待 Elasticsearch HTTPS（TLS）就绪（https://${PROBE_HOST}:${ES_HTTP_PORT}，最多 ${WAIT_TIMEOUT} 秒）..."
+  if ! es_security_wait_https_ready "${WAIT_TIMEOUT}"; then
+    echo "[ERROR] Elasticsearch HTTPS 在 ${WAIT_TIMEOUT} 秒内未就绪，请排查以下信息：" >&2
+    systemctl status elasticsearch --no-pager -l 2>&1 | tail -n 30 || true
+    echo "[ERROR] journalctl -u elasticsearch -n 80 --no-pager：" >&2
+    journalctl -u elasticsearch -n 80 --no-pager 2>&1 || true
+    echo "[ERROR] 建议检查：配置 ${CONF_FILE} 中 xpack.security.http.ssl 配置；证书权限（certs/ root:elasticsearch 0750，文件 0640；ca/ca.key root:root 0600）；端口 ${ES_HTTP_PORT}/${ES_TRANSPORT_PORT}；vm.max_map_count；日志 ${ES_LOG_DIR}" >&2
+    exit 1
   fi
-  if [ $(( $(date +%s) - WAIT_START )) -ge "${WAIT_TIMEOUT}" ]; then
-    break
+  info "Elasticsearch HTTPS 已就绪，开始初始化 elastic / kibana_system 强口令..."
+  es_security_bootstrap_passwords
+  API_BASE="https://${PROBE_HOST}:${ES_HTTP_PORT}"
+  API_CA="${ES_CA_CERT}"
+  API_USER="elastic"
+  API_PASS="${ES_SECURITY_ELASTIC_PASSWORD}"
+  info "等待带认证的集群 health green/yellow（最多 ${WAIT_TIMEOUT} 秒）..."
+  if ! es_security_wait_auth_health "${ES_SECURITY_ELASTIC_PASSWORD}" "${WAIT_TIMEOUT}"; then
+    journalctl -u elasticsearch -n 80 --no-pager 2>&1 | tail -n 80 || true
+    error "Elasticsearch 已启用 HTTPS，但使用 elastic 凭据访问 _cluster/health 未通过（${WAIT_TIMEOUT} 秒）"
   fi
-  sleep 2
-done
+  HEALTH_BODY="$(api_curl "${API_BASE}/_cluster/health" 2>/dev/null)" \
+    || error "使用 elastic 凭据访问集群 health 失败：${API_BASE}/_cluster/health"
+  STATUS="$(json_status "${HEALTH_BODY}")"
+  case "${STATUS}" in
+    green|yellow) ;;
+    *) error "Elasticsearch 集群 health 异常：${STATUS:-未知}（要求非 red）" ;;
+  esac
+  UNAUTH_CODE="$(run_timeout 15 curl -s -o /dev/null -w '%{http_code}' --noproxy '*' \
+    --cacert "${ES_CA_CERT}" "${API_BASE}/" 2>/dev/null || true)"
+  case "${UNAUTH_CODE}" in
+    401|403) ;;
+    *) error "安全模式校验失败：未认证 HTTPS 请求返回 HTTP ${UNAUTH_CODE:-连接失败}（期望 401/403，请检查 ${CONF_FILE}）" ;;
+  esac
+  info "安全校验通过：HTTPS/TLS 已启用，elastic 认证成功，未认证请求被拒绝（HTTP ${UNAUTH_CODE}）"
+else
+  API_BASE="${PROBE_BASE}"
+  API_CA=""
+  API_USER=""
+  API_PASS=""
+  info "等待 Elasticsearch 就绪（${PROBE_BASE}/_cluster/health，最多 ${WAIT_TIMEOUT} 秒）..."
+  WAIT_START="$(date +%s)"
+  while :; do
+    if HEALTH_BODY="$(run_timeout 15 curl -fsS --noproxy '*' "${PROBE_BASE}/_cluster/health?wait_for_status=yellow&timeout=5s" 2>/dev/null)"; then
+      STATUS="$(json_status "${HEALTH_BODY}")"
+      case "${STATUS}" in
+        green|yellow)
+          READY=1
+          break
+          ;;
+      esac
+    fi
+    if [ $(( $(date +%s) - WAIT_START )) -ge "${WAIT_TIMEOUT}" ]; then
+      break
+    fi
+    sleep 2
+  done
 
-if [ "${READY}" -ne 1 ]; then
-  echo "[ERROR] Elasticsearch 在 ${WAIT_TIMEOUT} 秒内未就绪，请排查以下信息：" >&2
-  systemctl status elasticsearch --no-pager -l 2>&1 | tail -n 30 || true
-  echo "[ERROR] journalctl -u elasticsearch -n 50 --no-pager：" >&2
-  journalctl -u elasticsearch -n 50 --no-pager 2>&1 || true
-  echo "[ERROR] 建议检查：vm.max_map_count=$(sysctl -n vm.max_map_count 2>/dev/null || echo 未知)（需 >= ${MAX_MAP_COUNT}）；数据/日志目录权限（elasticsearch:elasticsearch 0750）；配置 ${CONF_FILE}；端口 ${ES_HTTP_PORT}/${ES_TRANSPORT_PORT} 是否被占用；日志目录 ${ES_LOG_DIR}" >&2
-  exit 1
+  if [ "${READY}" -ne 1 ]; then
+    echo "[ERROR] Elasticsearch 在 ${WAIT_TIMEOUT} 秒内未就绪，请排查以下信息：" >&2
+    systemctl status elasticsearch --no-pager -l 2>&1 | tail -n 30 || true
+    echo "[ERROR] journalctl -u elasticsearch -n 50 --no-pager：" >&2
+    journalctl -u elasticsearch -n 50 --no-pager 2>&1 || true
+    echo "[ERROR] 建议检查：vm.max_map_count=$(sysctl -n vm.max_map_count 2>/dev/null || echo 未知)（需 >= ${MAX_MAP_COUNT}）；数据/日志目录权限（elasticsearch:elasticsearch 0750）；配置 ${CONF_FILE}；端口 ${ES_HTTP_PORT}/${ES_TRANSPORT_PORT} 是否被占用；日志目录 ${ES_LOG_DIR}" >&2
+    exit 1
+  fi
+  rm -f "${ES_CREDENTIALS_FILE}"
+  info "Elasticsearch 集群 health 正常：status=${STATUS}（insecure 模式）"
 fi
-info "Elasticsearch 集群 health 正常：status=${STATUS}"
 
 # ---------- 11. 版本校验（curl 根端点 version.number=9.6.0） ----------
-info "校验版本（curl ${PROBE_BASE}/ 的 version.number）..."
-INFO_BODY="$(run_timeout 15 curl -fsS --noproxy '*' "${PROBE_BASE}/" 2>/dev/null)" \
-  || error "访问根端点失败：${PROBE_BASE}/"
+info "校验版本（${API_BASE}/ 的 version.number）..."
+INFO_BODY="$(api_curl "${API_BASE}/" 2>/dev/null)" \
+  || error "访问根端点失败：${API_BASE}/"
 ACTUAL_VER="$(json_version_number "${INFO_BODY}")"
 if [ "${ACTUAL_VER}" != "${ES_VER}" ]; then
   error "版本校验失败：期望 version.number=${ES_VER}，实际 ${ACTUAL_VER:-空}（根端点输出：${INFO_BODY}）"
@@ -602,23 +682,23 @@ info "版本校验通过：Elasticsearch ${ACTUAL_VER}"
 INDEX_NAME="es-verify-$(date +%Y%m%d%H%M%S)-$$"
 CLEAN_INDEX="${INDEX_NAME}"
 info "创建测试索引：${INDEX_NAME}（1 主分片 / 0 副本）"
-CREATE_OUT="$(run_timeout 20 curl -fsS --noproxy '*' -X PUT -H 'Content-Type: application/json' \
+CREATE_OUT="$(api_curl -X PUT -H 'Content-Type: application/json' \
   -d '{"settings":{"number_of_shards":1,"number_of_replicas":0}}' \
-  "${PROBE_BASE}/${INDEX_NAME}" 2>/dev/null)" || error "创建测试索引失败：${INDEX_NAME}"
+  "${API_BASE}/${INDEX_NAME}" 2>/dev/null)" || error "创建测试索引失败：${INDEX_NAME}"
 printf '%s' "${CREATE_OUT}" | grep -Fq '"acknowledged":true' \
   || error "创建测试索引返回异常：${CREATE_OUT}"
 
 TEST_MSG="elasticsearch-verify-$(date +%s)-$$"
 DOC_BODY="{\"message\":\"${TEST_MSG}\",\"mode\":\"standalone\"}"
 info "写入测试文档：PUT /${INDEX_NAME}/_doc/1 ..."
-WRITE_OUT="$(run_timeout 20 curl -fsS --noproxy '*' -X PUT -H 'Content-Type: application/json' \
-  -d "${DOC_BODY}" "${PROBE_BASE}/${INDEX_NAME}/_doc/1?refresh=true" 2>/dev/null)" \
+WRITE_OUT="$(api_curl -X PUT -H 'Content-Type: application/json' \
+  -d "${DOC_BODY}" "${API_BASE}/${INDEX_NAME}/_doc/1?refresh=true" 2>/dev/null)" \
   || error "写入测试文档失败"
 printf '%s' "${WRITE_OUT}" | grep -Fq '"_id":"1"' \
   || error "写入测试文档返回异常：${WRITE_OUT}"
 
 info "读取并校验测试文档内容..."
-READ_OUT="$(run_timeout 20 curl -fsS --noproxy '*' "${PROBE_BASE}/${INDEX_NAME}/_doc/1" 2>/dev/null)" \
+READ_OUT="$(api_curl "${API_BASE}/${INDEX_NAME}/_doc/1" 2>/dev/null)" \
   || error "读取测试文档失败"
 printf '%s' "${READ_OUT}" | grep -Fq '"found":true' \
   || error "读取测试文档未找到：${READ_OUT}"
@@ -627,7 +707,7 @@ printf '%s' "${READ_OUT}" | grep -Fq "\"message\":\"${TEST_MSG}\"" \
 info "文档读写校验通过：${TEST_MSG}"
 
 info "删除测试索引：${INDEX_NAME}"
-DELETE_OUT="$(run_timeout 20 curl -fsS --noproxy '*' -X DELETE "${PROBE_BASE}/${INDEX_NAME}" 2>/dev/null)" \
+DELETE_OUT="$(api_curl -X DELETE "${API_BASE}/${INDEX_NAME}" 2>/dev/null)" \
   || error "删除测试索引失败：${INDEX_NAME}"
 printf '%s' "${DELETE_OUT}" | grep -Fq '"acknowledged":true' \
   || error "删除测试索引返回异常：${DELETE_OUT}"
@@ -638,23 +718,41 @@ info "测试索引已清理"
 echo "=============================================================="
 info "Elasticsearch ${ES_VER} 裸机单机安装完成！"
 info "版本：${ACTUAL_VER}"
+info "安全模式：${ES_SECURITY_MODE}"
 info "配置目录：${CONF_DIR}（ES_PATH_CONF=${CONF_DIR}，root:elasticsearch 0750，配置 0640）"
 info "配置文件：${CONF_FILE}（cluster.name=${ES_CLUSTER_NAME}，node.name=${ES_NODE_NAME}，discovery.type=single-node）"
 info "堆配置：${CONF_DIR}/jvm.options.d/heap.options（${ES_HEAP_OPTS}）"
 info "安装目录：${INSTALL_DIR}（官方 tarball 自带 JDK，无需系统 Java）"
 info "数据目录：${ES_DATA_DIR}（elasticsearch:elasticsearch 0750，重复安装保留数据）"
 info "日志目录：${ES_LOG_DIR}（elasticsearch:elasticsearch 0750）"
-info "监听：HTTP ${ES_HTTP_HOST}:${ES_HTTP_PORT}，transport ${ES_TRANSPORT_PORT}（单机不参与集群通信）"
 info "服务管理：systemctl status|start|stop|restart elasticsearch（已设置开机自启）"
 info "日志查看：journalctl -u elasticsearch -f   或   ls ${ES_LOG_DIR}"
-info "版本验证：curl -fsS ${PROBE_BASE}/"
-info "健康检查：curl -fsS '${PROBE_BASE}/_cluster/health?pretty'"
-info "索引列表：curl -fsS '${PROBE_BASE}/_cat/indices?v'"
-echo "  创建索引：curl -fsS -X PUT -H 'Content-Type: application/json' -d '{\"settings\":{\"number_of_shards\":1,\"number_of_replicas\":0}}' ${PROBE_BASE}/demo"
-echo "  写入文档：curl -fsS -X PUT -H 'Content-Type: application/json' -d '{\"message\":\"hello\"}' '${PROBE_BASE}/demo/_doc/1?refresh=true'"
-info "防火墙放行（按需，仅内网）："
-echo "       CentOS: firewall-cmd --permanent --add-port=${ES_HTTP_PORT}/tcp && firewall-cmd --reload"
+if [ "${ES_SECURITY_MODE}" = "secure" ]; then
+  info "监听：HTTPS ${ES_HTTP_HOST}:${ES_HTTP_PORT}（TLS），transport TLS ${ES_TRANSPORT_PORT}（单机不参与集群通信）"
+  info "TLS 证书：CA=${ES_CA_CERT}；节点证书=${CONF_DIR}/certs/node.crt；CA 私钥=${CONF_DIR}/ca/ca.key（仅 root 0600）"
+  info "登录凭据：${ES_CREDENTIALS_FILE}（0600 root:root，含 elastic 与 kibana_system 强密码）"
+  info "查看凭据：sudo cat ${ES_CREDENTIALS_FILE}（请妥善保管/备份，不要提交仓库）"
+  info "版本验证：curl -fsS --cacert ${ES_CA_CERT} -u \"elastic:<密码>\" https://${PROBE_HOST}:${ES_HTTP_PORT}/"
+  info "健康检查：curl -fsS --cacert ${ES_CA_CERT} -u \"elastic:<密码>\" 'https://${PROBE_HOST}:${ES_HTTP_PORT}/_cluster/health?pretty'"
+  info "索引列表：curl -fsS --cacert ${ES_CA_CERT} -u \"elastic:<密码>\" 'https://${PROBE_HOST}:${ES_HTTP_PORT}/_cat/indices?v'"
+  info "客户端/Kibana 连接：https://${PROBE_HOST}:${ES_HTTP_PORT}，CA 证书 ${ES_CA_CERT}，账号 elastic 或 kibana_system（密码见凭据文件）"
+  echo "  创建索引：curl -fsS --cacert ${ES_CA_CERT} -u \"elastic:<密码>\" -X PUT -H 'Content-Type: application/json' -d '{\"settings\":{\"number_of_shards\":1,\"number_of_replicas\":0}}' https://${PROBE_HOST}:${ES_HTTP_PORT}/demo"
+  info "切换模式：sudo ../manage.sh single security insecure（无认证明文，仅测试）| secure（TLS+强口令）| status"
+else
+  info "监听：HTTP ${ES_HTTP_HOST}:${ES_HTTP_PORT}，transport ${ES_TRANSPORT_PORT}（单机不参与集群通信）"
+  info "安全模式元数据：${ES_SECURITY_ENV_FILE}（ES_SECURITY_MODE=insecure）"
+  info "版本验证：curl -fsS ${PROBE_BASE}/"
+  info "健康检查：curl -fsS '${PROBE_BASE}/_cluster/health?pretty'"
+  info "索引列表：curl -fsS '${PROBE_BASE}/_cat/indices?v'"
+  echo "  创建索引：curl -fsS -X PUT -H 'Content-Type: application/json' -d '{\"settings\":{\"number_of_shards\":1,\"number_of_replicas\":0}}' ${PROBE_BASE}/demo"
+  echo "  写入文档：curl -fsS -X PUT -H 'Content-Type: application/json' -d '{\"message\":\"hello\"}' '${PROBE_BASE}/demo/_doc/1?refresh=true'"
+  warn "当前显式使用 insecure 模式：xpack.security.enabled=false（无认证、明文 HTTP），仅适用于隔离内网/测试环境；"
+  warn "生产请使用默认 secure 模式（TLS + 强口令），或切换：sudo ../manage.sh single security secure"
+fi
+info "防火墙放行（按需，仅内网/运维网段，禁止对公网开放）："
+echo "       CentOS/Kylin: firewall-cmd --permanent --add-rich-rule='rule family=\"ipv4\" source address=\"<内网网段>\" port port=${ES_HTTP_PORT} protocol=tcp accept' && firewall-cmd --reload"
 echo "       Ubuntu: ufw allow from <内网网段> to any port ${ES_HTTP_PORT} proto tcp"
-warn "当前为内网演练配置：xpack.security.enabled=false（无认证、明文 HTTP），仅适用于隔离内网/测试环境；"
-warn "生产必须启用 Elasticsearch security（TLS + 强口令 + 用户/角色），并限制 ${ES_HTTP_PORT}/${ES_TRANSPORT_PORT} 访问来源"
+if [ "${ES_SECURITY_MODE}" = "secure" ]; then
+  warn "请备份 ${CONF_DIR}（含 TLS 证书与 CA 私钥）、${ES_CREDENTIALS_FILE} 与数据目录；限制 ${ES_HTTP_PORT} 仅应用/运维网段与 ${ES_TRANSPORT_PORT} 仅本机/集群内网访问"
+fi
 echo "=============================================================="

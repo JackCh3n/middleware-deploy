@@ -3,10 +3,11 @@
 # 生成位置：/etc/elasticsearch/elasticsearch.yml（root:elasticsearch 0640）
 #
 # 说明：
-#   - 内网演练默认关闭 security / enrollment / ML / GeoIP 在线下载，
-#     仅适用于隔离内网/测试环境；生产必须开启认证、TLS 与强口令并限制来源。
+#   - 默认安全模式 secure（由 install-elasticsearch.sh 追加）：HTTP TLS + transport TLS + 强口令；
+#     如显式指定 ES_SECURITY_MODE=insecure，则追加无认证/明文 HTTP 配置，仅适用于隔离内网/测试环境。
 #   - 单机使用 discovery.type: single-node，本节点自身即 master，不参与其他节点组网。
 #   - 堆内存参数由 /etc/elasticsearch/jvm.options.d/heap.options 提供（ES_JAVA_OPTS）。
+#   - 安全相关配置块（xpack.security.*）由安装/切换脚本维护，请勿手工重复添加。
 # =============================================================================
 
 cluster.name: __CLUSTER_NAME__
@@ -25,9 +26,6 @@ transport.port: __TRANSPORT_PORT__
 path.data: __DATA_DIR__
 path.logs: __LOG_DIR__
 
-# 内网演练：关闭 9.6 默认开启的安全功能（生产必须改为 true 并配置 TLS/强口令/用户）
-xpack.security.enabled: false
-xpack.security.enrollment.enabled: false
-# 测试机 3.7GB 内存、离线环境：关闭 ML 与 GeoIP 在线数据库下载
+# 测试机/离线环境默认关闭 ML 与 GeoIP 在线数据库下载（生产按需调整）
 xpack.ml.enabled: false
 ingest.geoip.downloader.enabled: false
