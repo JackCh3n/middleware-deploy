@@ -284,7 +284,7 @@ do_deploy() {
       ;;
     docker)
       require_docker
-      # MySQL 8.x 会忽略全局可写(o+w)的配置文件，统一纠正为 644（详见 README 已知问题）
+      # MySQL 8.x 会忽略全局可写(o+w)的配置文件，统一纠正为 644（详见 02-docker/README.md）
       chmod 644 "${DOCKER_DIR}/conf/my.cnf" 2>/dev/null || true
       step "启动 02-docker 单机容器（docker compose up -d）"
       compose_in "${DOCKER_DIR}" up -d || die "docker compose up -d 失败，请检查 02-docker 环境"
@@ -303,7 +303,7 @@ do_deploy() {
       ;;
     ms)
       require_docker
-      # MySQL 8.x 会忽略全局可写(o+w)的配置文件，统一纠正为 644（详见 README 已知问题）
+      # MySQL 8.x 会忽略全局可写(o+w)的配置文件，统一纠正为 644（详见 03-master-slave/README.md）
       chmod 644 "${MS_DIR}"/conf/*.my.cnf 2>/dev/null || true
       step "启动 03-master-slave 三容器（docker compose up -d）"
       compose_in "${MS_DIR}" up -d || die "docker compose up -d 失败，请检查 03-master-slave 环境"
