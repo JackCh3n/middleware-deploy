@@ -32,7 +32,7 @@
 #   JAVA_HOME=/path/jdk              指定优先使用的 Java（要求版本 >= 17）
 #   JAVA_TARBALL=/path/jdk.tar.gz    指定本地 JDK 压缩包（系统 Java 不满足时使用）
 #   JAVA_DOWNLOAD_URL=https://...    覆盖 Temurin JDK 下载地址
-#   JAVA_SHA256=<64位hex>            覆盖 JDK 压缩包 SHA256（x64 已内置校验值）
+#   JAVA_SHA256=<64位hex>            覆盖 JDK 压缩包 SHA256（Temurin x64/aarch64 已内置校验值）
 #   JAVA_SKIP_CHECKSUM=1             跳过 JDK SHA256 校验（仍做压缩包完整性检查）
 #   WAIT_TIMEOUT=90                  等待 Kafka 就绪超时（秒）
 # =============================================================================
@@ -60,6 +60,7 @@ JAVA_TARGET_VERSION="21.0.13.1+2"                   # 自动安装的 Temurin JD
 JAVA_X64_TARBALL="OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz"
 JAVA_ARM64_TARBALL="OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13.1_2.tar.gz"
 JAVA_X64_SHA256="bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
+JAVA_ARM64_SHA256="8c72816a6b308842d5ed1f13e5826b69c567da4784f7238d7e800efa71fe54b1"
 KAFKA_440_SHA256="5d46df16e8dbd228fed83c3e6fc4306916cf3d9156184a7fc2462e9ad9711a7d"
 BOOTSTRAP="127.0.0.1:9092"                          # 客户端监听地址
 CLIENT_PORT="9092"
@@ -312,6 +313,7 @@ if [ -z "${TARBALL}" ]; then
   TARBALL="${SRC_ROOT}/${TARBALL_NAME}"
   if ! download_file "${DOWNLOAD_URL}" "${TARBALL}" " Kafka 安装包"; then
     error "Kafka 下载失败：${DOWNLOAD_URL}
+       官方下载页：https://kafka.apache.org/downloads
        离线安装请手动下载 ${TARBALL_NAME}，放到 ${SRC_ROOT}/ 或脚本同目录 ${SCRIPT_DIR}/ 后重新执行；
        也可通过 KAFKA_TARBALL=/path/to/${TARBALL_NAME} 显式指定，或设置 KAFKA_DOWNLOAD_URL 指向内网镜像。"
   fi
@@ -422,6 +424,10 @@ expected_java_sha256() {  # $1=jdk_arch（x64 / aarch64 / 空） $2=JDK 压缩�
     printf '%s' "${JAVA_X64_SHA256}"
     return 0
   fi
+  if [ "${arch}" = "aarch64" ] && [ -n "${jdk_file}" ] && [ "$(basename "${jdk_file}")" = "${JAVA_ARM64_TARBALL}" ]; then
+    printf '%s' "${JAVA_ARM64_SHA256}"
+    return 0
+  fi
   printf '%s' ""
 }
 
@@ -478,6 +484,7 @@ install_temurin_jdk() {
     jdk_tarball="${SRC_ROOT}/${jdk_tarball_name}"
     if ! download_file "${jdk_url}" "${jdk_tarball}" " Temurin JDK 安装包"; then
       error "Temurin JDK 下载失败：${jdk_url}
+       官方下载页：https://adoptium.net/temurin/releases/?version=21（可按版本/OS/架构筛选）
        离线安装请手动下载 ${jdk_tarball_name}，放到 ${SRC_ROOT}/ 或脚本同目录 ${SCRIPT_DIR}/ 后重新执行；
        也可通过 JAVA_TARBALL=/path/to/${jdk_tarball_name} 或 JAVA_DOWNLOAD_URL 指定本地/内网地址。"
     fi
