@@ -13,8 +13,12 @@
 #
 # 版本：Elasticsearch 9.6.0（官方 tarball 自带 JDK；Docker 镜像
 #       docker.elastic.co/elasticsearch/elasticsearch:9.6.0）
-# 注意：默认内网演练关闭 security（xpack.security.enabled=false）、enrollment、ML、GeoIP 下载；
-#       生产必须启用认证/TLS/强口令并限制来源。宿主机需 vm.max_map_count >= 262144。
+# 安全模式：
+#   - single 裸机单机默认 secure（HTTP TLS + transport TLS + 强口令），安装脚本生成自签 CA/证书
+#     并设置 elastic / kibana_system 强密码（凭据 /etc/elasticsearch/credentials.env，0600 root）；
+#     可在部署时设置 ES_SECURITY_MODE=insecure，或安装后用 single security secure|insecure 切换；
+#   - docker / cluster / cluster-binary 仍为内网演练默认关闭 security（xpack.security.enabled=false），
+#     生产必须启用认证/TLS/强口令并限制来源。宿主机需 vm.max_map_count >= 262144。
 # =============================================================================
 set -euo pipefail
 
@@ -36,6 +40,15 @@ ES_IMAGE_REPO="docker.elastic.co/elasticsearch/elasticsearch"
 ES_PORT="9200"                                       # 单机/Docker/es1 宿主机 HTTP 端口
 SINGLE_HOME="/opt/elasticsearch"                     # 裸机安装目录
 SINGLE_URL="http://127.0.0.1:9200"                   # 裸机/Docker 单机客户端地址
+SINGLE_CONF_FILE="/etc/elasticsearch/elasticsearch.yml"
+SINGLE_SECURITY_ENV="/etc/elasticsearch/security.env"
+SINGLE_CREDENTIALS_ENV="/etc/elasticsearch/credentials.env"
+SINGLE_SECURITY_MODE="insecure"
+SINGLE_SECURITY_LOADED=0
+SINGLE_SCHEME="http"
+SINGLE_CA_CERT=""
+SINGLE_AUTH_USER=""
+SINGLE_AUTH_PASS=""
 CLUSTER_NODES=(es1 es2 es3)
 CLUSTER_PORTS=(9200 9202 9204)                       # 与 CLUSTER_NODES 对应的宿主机端口
 NODE_WAIT_TIMEOUT="${NODE_WAIT_TIMEOUT:-240}"        # 单节点等待 healthy 超时（秒）
@@ -76,6 +89,11 @@ usage() {
     verify                  验证（single=systemd + curl 版本/health + 索引建/写/读/删；
                             docker=容器 healthy + curl + 索引建/写/读/删；
                             cluster=执行 03-cluster/verify.sh）
+  仅 single：
+    security <secure|insecure|status>
+                            安全模式切换/查看（secure=HTTP/transport TLS + 强口令，默认；
+                            insecure=无认证/明文 HTTP，仅隔离内网/测试；安装时亦可用
+                            ES_SECURITY_MODE=secure|insecure 指定）
   仅 cluster：
     node-stop <节点>        单节点停机（故障演练，节点取值 es1|es2|es3）
     node-start <节点>       单节点恢复并等待 healthy + 集群恢复 3 节点
@@ -94,7 +112,13 @@ usage() {
   持久化写入 /etc/sysctl.d/99-elasticsearch.conf；权限不足会报错提示以 root 处理。
 
 示例：
-  ./manage.sh single deploy                 # 裸机一键安装（需 root）
+  ./manage.sh single deploy                 # 裸机一键安装（需 root；默认 secure TLS+强口令）
+  sudo ES_SECURITY_MODE=insecure ./manage.sh single deploy  # 裸机安装为无认证明文 HTTP（仅测试）
+  ./manage.sh single status                 # 裸机状态（自动适配 secure HTTPS/认证与 insecure HTTP）
+  ./manage.sh single verify                 # 裸机验证（自动适配当前安全模式）
+  sudo ./manage.sh single security status   # 查看当前安全模式/证书/凭据路径
+  sudo ./manage.sh single security insecure # 切换为无认证、明文 HTTP（仅隔离内网/测试）
+  sudo ./manage.sh single security secure   # 切换为 TLS + 强口令（生成/复用证书与强密码）
   ./manage.sh docker deploy                 # Docker 单机启动
   ./manage.sh docker verify                 # 容器 healthy + 索引读写验证
   ./manage.sh cluster deploy                # 一键拉起 3 节点集群 + 校验
@@ -266,17 +290,86 @@ wait_container_ready() {  # $1=容器名 $2=超时秒
   done
 }
 
-single_http_get() {  # $1=路径，裸机单机 curl 127.0.0.1:9200
-  run_timeout 15 curl -fsS --noproxy '*' "${SINGLE_URL}$1" 2>/dev/null
+single_load_security() {  # 解析 /etc/elasticsearch 安全模式、凭据与 CA（single 形态使用）
+  [ "${SINGLE_SECURITY_LOADED}" -eq 1 ] && return 0
+  local conf_host="" conf_port="" env_mode="" env_ca="" saved_user="" saved_pass="" probe_host=""
+  if [ -f "${SINGLE_CONF_FILE}" ]; then
+    conf_host="$(sed -n 's/^network\.host:[[:space:]]*//p' "${SINGLE_CONF_FILE}" | head -n 1 | tr -d '\r' \
+      | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//" || true)"
+    conf_port="$(sed -n 's/^http\.port:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "${SINGLE_CONF_FILE}" | head -n 1 | tr -d '\r' || true)"
+  fi
+  if [ -f "${SINGLE_SECURITY_ENV}" ]; then
+    env_mode="$(sed -n 's/^ES_SECURITY_MODE=//p' "${SINGLE_SECURITY_ENV}" | head -n 1 | tr -d "'\"\r" || true)"
+    env_ca="$(sed -n 's/^ES_HTTP_CA_CERT=//p' "${SINGLE_SECURITY_ENV}" | head -n 1 | tr -d "'\"\r" || true)"
+  fi
+  if [ -z "${env_mode}" ] && [ -f "${SINGLE_CONF_FILE}" ]; then
+    if grep -Eq '^[[:space:]]*xpack\.security\.enabled:[[:space:]]*true' "${SINGLE_CONF_FILE}"; then
+      env_mode="secure"
+    else
+      env_mode="insecure"
+    fi
+  fi
+  env_mode="${env_mode:-insecure}"
+  case "${conf_host}" in
+    0.0.0.0|"") probe_host="127.0.0.1" ;;
+    *)          probe_host="${conf_host}" ;;
+  esac
+  local port="${conf_port:-9200}"
+  case "${env_mode}" in
+    secure)
+      SINGLE_SECURITY_MODE="secure"
+      SINGLE_SCHEME="https"
+      SINGLE_CA_CERT="${env_ca:-/etc/elasticsearch/certs/ca.crt}"
+      if [ -f "${SINGLE_CREDENTIALS_ENV}" ]; then
+        saved_user="$(sed -n 's/^ES_ELASTIC_USER=//p' "${SINGLE_CREDENTIALS_ENV}" | head -n 1 | tr -d "'\"\r" || true)"
+        saved_pass="$(sed -n 's/^ES_ELASTIC_PASSWORD=//p' "${SINGLE_CREDENTIALS_ENV}" | head -n 1 | tr -d "'\"\r" || true)"
+      fi
+      SINGLE_AUTH_USER="${saved_user:-elastic}"
+      SINGLE_AUTH_PASS="${saved_pass}"
+      [ "$(id -u)" -eq 0 ] || die "single secure 模式（TLS + 强口令）需要读取 /etc/elasticsearch 下的凭据与 CA 证书，请使用 sudo 执行"
+      [ -n "${SINGLE_AUTH_PASS}" ] || die "未找到 Elasticsearch elastic 凭据：${SINGLE_CREDENTIALS_ENV}（请确认已按默认 secure 模式安装，或执行 sudo ./manage.sh single security secure）"
+      [ -f "${SINGLE_CA_CERT}" ] || die "未找到 Elasticsearch CA 证书：${SINGLE_CA_CERT}"
+      ;;
+    *)
+      SINGLE_SECURITY_MODE="insecure"
+      SINGLE_SCHEME="http"
+      SINGLE_CA_CERT=""
+      SINGLE_AUTH_USER=""
+      SINGLE_AUTH_PASS=""
+      ;;
+  esac
+  [ -n "${probe_host}" ] || probe_host="127.0.0.1"
+  SINGLE_URL="${SINGLE_SCHEME}://${probe_host}:${port}"
+  SINGLE_SECURITY_LOADED=1
 }
 
-single_curl() {  # $1=方法 $2=路径 $3=可选 JSON body
+single_http_get() {  # $1=路径，裸机单机 curl（自动适配 secure HTTPS+认证 / insecure HTTP）
+  single_load_security
+  local -a opts=(--noproxy '*')
+  if [ -n "${SINGLE_CA_CERT}" ]; then
+    opts+=(--cacert "${SINGLE_CA_CERT}")
+  fi
+  if [ -n "${SINGLE_AUTH_USER}" ]; then
+    opts+=(--user "${SINGLE_AUTH_USER}:${SINGLE_AUTH_PASS}")
+  fi
+  run_timeout 15 curl -fsS "${opts[@]}" "${SINGLE_URL}$1" 2>/dev/null
+}
+
+single_curl() {  # $1=方法 $2=路径 $3=可选 JSON body（自动适配 secure/insecure）
+  single_load_security
   local method="$1" path="$2" body="${3:-}"
+  local -a opts=(--noproxy '*')
+  if [ -n "${SINGLE_CA_CERT}" ]; then
+    opts+=(--cacert "${SINGLE_CA_CERT}")
+  fi
+  if [ -n "${SINGLE_AUTH_USER}" ]; then
+    opts+=(--user "${SINGLE_AUTH_USER}:${SINGLE_AUTH_PASS}")
+  fi
   if [ -n "${body}" ]; then
-    run_timeout 20 curl -fsS --noproxy '*' -X "${method}" -H 'Content-Type: application/json' \
+    run_timeout 20 curl -fsS "${opts[@]}" -X "${method}" -H 'Content-Type: application/json' \
       -d "${body}" "${SINGLE_URL}${path}"
   else
-    run_timeout 20 curl -fsS --noproxy '*' -X "${method}" "${SINGLE_URL}${path}"
+    run_timeout 20 curl -fsS "${opts[@]}" -X "${method}" "${SINGLE_URL}${path}"
   fi
 }
 
@@ -415,6 +508,15 @@ cleanup_verify_index() {  # verify 失败时尽力清理测试索引
 }
 trap cleanup_verify_index EXIT
 
+# ------------------------------ 动作：security ---------------------------------
+do_security() {
+  local action="${1:-}"
+  require_root
+  [ -f "${SINGLE_DIR}/security-mode.sh" ] || die "未找到 ${SINGLE_DIR}/security-mode.sh"
+  log_info "裸机单机安全模式操作：${action:-（空）}"
+  bash "${SINGLE_DIR}/security-mode.sh" "${action}"
+}
+
 # ------------------------------ 动作：deploy ----------------------------------
 do_deploy() {
   local form="$1" version="" info_body
@@ -457,9 +559,15 @@ do_status() {
   local form="$1" fail=0 n info_body health nodes_out ver status
   case "${form}" in
     single)
+      require_root
       [ -x "${SINGLE_HOME}/bin/elasticsearch" ] || die "未找到 ${SINGLE_HOME}/bin/elasticsearch（裸机未安装 Elasticsearch）"
+      single_load_security
       systemctl status elasticsearch --no-pager -l 2>&1 || fail=1
       echo "----- 版本 / health / _cat/indices -----"
+      echo "安全模式：${SINGLE_SECURITY_MODE}（${SINGLE_URL}）"
+      if [ "${SINGLE_SECURITY_MODE}" = "secure" ]; then
+        echo "CA 证书：${SINGLE_CA_CERT}；凭据文件：${SINGLE_CREDENTIALS_ENV}"
+      fi
       if info_body="$(single_http_get '/')"; then
         ver="$(json_version_number "${info_body}")"
         echo "Elasticsearch 版本：${ver:-未知}"
@@ -569,6 +677,7 @@ do_service() {  # $1=形态 $2=start|stop|restart
     single)
       require_root
       [ -x "${SINGLE_HOME}/bin/elasticsearch" ] || die "裸机未安装 Elasticsearch（未找到 ${SINGLE_HOME}/bin/elasticsearch）"
+      single_load_security
       if [ "${action}" != "stop" ]; then
         ensure_max_map_count
       fi
@@ -653,8 +762,10 @@ do_verify() {
   local form="$1" info_body health ver status index msg body doc_out
   case "${form}" in
     single)
+      require_root
       [ -x "${SINGLE_HOME}/bin/elasticsearch" ] || die "未找到 ${SINGLE_HOME}/bin/elasticsearch（裸机未安装 Elasticsearch）"
-      log_info "裸机单机验证：systemd + curl 版本/health + 索引建/写/读/删"
+      single_load_security
+      log_info "裸机单机验证：systemd + curl 版本/health + 索引建/写/读/删（模式：${SINGLE_SECURITY_MODE}）"
       systemctl is-active --quiet elasticsearch || die "systemd 服务 elasticsearch 未运行（systemctl status elasticsearch）"
       info_body="$(single_http_get '/')" || die "无法访问 ${SINGLE_URL}/ 根端点"
       ver="$(json_version_number "${info_body}")"
@@ -685,7 +796,7 @@ do_verify() {
       log_sub "删除测试索引：${index}"
       single_curl DELETE "/${index}" >/dev/null || die "删除测试索引失败"
       VERIFY_INDEX=""
-      log_ok "裸机单机 Elasticsearch 验证通过（systemd 运行 / 版本 ${ver} / health ${status} / 索引写入读取一致）"
+      log_ok "裸机单机 Elasticsearch 验证通过（模式 ${SINGLE_SECURITY_MODE} / systemd 运行 / 版本 ${ver} / health ${status} / 索引写入读取一致）"
       ;;
     docker)
       require_compose
@@ -747,8 +858,8 @@ do_upgrade() {
 
 upgrade_single() {  # $1=目标版本号（无 v）：仅打印手动升级步骤，不自动执行
   local ver="$1" cur="未知" info_body=""
-  if [ -x "${SINGLE_HOME}/bin/elasticsearch" ] && command -v curl >/dev/null 2>&1; then
-    if info_body="$(run_timeout 10 curl -fsS --noproxy '*' "${SINGLE_URL}/" 2>/dev/null)"; then
+  if [ "$(id -u)" -eq 0 ] && [ -x "${SINGLE_HOME}/bin/elasticsearch" ] && command -v curl >/dev/null 2>&1; then
+    if single_load_security >/dev/null 2>&1 && info_body="$(single_http_get '/')"; then
       cur="$(json_version_number "${info_body}")"
       [ -n "${cur}" ] || cur="未知"
     fi
@@ -927,6 +1038,10 @@ case "${ACTION}" in
            do_node_action "start" "${ARG1}" ;;
   upgrade) log_info "开始动作：${FORM} upgrade ${ARG1}"; do_upgrade "${FORM}" "${ARG1}" ;;
   verify)  log_info "开始动作：${FORM} verify";  do_verify "${FORM}" ;;
+  security)
+           [ "${FORM}" = "single" ] || die "security 动作仅支持 single 裸机单机形态（docker/cluster/cluster-binary 为演练默认配置）"
+           log_info "开始动作：single security ${ARG1:-status}"
+           do_security "${ARG1}" ;;
   help|-h|--help)
            usage
            exit 0
