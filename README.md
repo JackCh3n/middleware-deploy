@@ -33,7 +33,7 @@ middleware-deploy/
 ├── minio/                     # MinIO：裸机单机 / Docker 单机 / 4 节点分布式(Docker) / 04-cluster-binary(裸机4节点)
 ├── kafka/                     # Kafka 4.4.0 KRaft：裸机单机 / Docker 单机 / Docker 集群 / 裸机二进制集群
 ├── elasticsearch/             # Elasticsearch 9.6.0：裸机单机 / Docker 单机 / 3 节点集群(Docker) / 04-cluster-binary(裸机3节点)
-├── kibana/                    # Kibana 9.6.0：Docker（依赖 ES 单机 Docker es-net）
+├── kibana/                    # Kibana 9.6.0：裸机单机 / Docker 单机（依赖 ES 9.6.0）
 ├── scripts/                   # CI 静态校验与发布制品构建脚本
 ├── .github/workflows/ci.yml   # GitHub Actions：校验 / 打 tag / Release / 镜像
 ├── .cnb.yml                   # CNB 流水线：校验 / 版本发布 / 镜像
@@ -54,7 +54,7 @@ middleware-deploy/
 | MinIO | `minio/01-standalone`（源码构建 `RELEASE.2025-10-15T17-29-55Z`） | `minio/02-docker`（固定 tag 源码构建镜像） | `minio/03-cluster`（Docker 单机 4 节点 Erasure Coding）<br>`minio/04-cluster-binary`（裸机 4 台分布式，EC:2） | EC:2，停 1 节点仍可读写；社区版已改为 source-only 分发；离线优先预置二进制 |
 | Kafka | `kafka/01-standalone`（4.4.0 KRaft + systemd，自动装 Temurin JDK 21） | `kafka/02-docker`（`apache/kafka:4.4.0`） | `kafka/03-cluster`（Docker 3 节点 KRaft combined 集群，宿主端口 9092/9094/9096）<br>`kafka/04-cluster-binary`（裸机二进制 3 节点 KRaft 集群，静态 voters，每台 1 节点 systemd） | Raft 控制器多数派（3 节点容忍 1 台故障），副本因子 3 / min.insync 2；无 ZooKeeper |
 | Elasticsearch | `elasticsearch/01-standalone`（9.6.0 tarball 自带 JDK + systemd） | `elasticsearch/02-docker`（`docker.elastic.co/elasticsearch/elasticsearch:9.6.0`，容器/主机名 `elasticsearch`，网络 `es-net`） | `elasticsearch/03-cluster`（Docker 单机 3 节点 es1~es3，HTTP 9200/9202/9204）<br>`elasticsearch/04-cluster-binary`（裸机 3 节点，每台 HTTP 9200/transport 9300） | 3 节点 master-eligible，3 主分片 1 副本可跨节点分布；默认关闭安全仅内网演练 |
-| Kibana | —（仅 Docker 形态） | `kibana/02-docker`（`docker.elastic.co/kibana/kibana:9.6.0`，5601，外部网络 `es-net`） | — | 依赖 ES 单机 Docker（`elasticsearch:9200`），提供 Web 可视化与 `/api/status` 健康校验 |
+| Kibana | `kibana/01-standalone`（9.6.0 官方 tarball 自带 Node.js + systemd，默认连接 ES `127.0.0.1:9200`） | `kibana/02-docker`（`docker.elastic.co/kibana/kibana:9.6.0`，5601，外部网络 `es-net`） | — | 提供 Web 可视化与 `/api/status` 健康校验；裸机单机直连 ES（`KIBANA_ES_HOSTS` 可指向集群），Docker 依赖 ES 单机 Docker；无自身集群选主，可多实例前置负载均衡 |
 
 > 编号即建议的试用顺序：先单机跑通，再上 Docker，最后按容量/可用性需求选择集群方案。
 
@@ -87,7 +87,8 @@ cd minio/04-cluster-binary && sudo MINIO_CLUSTER_NODES="minio1=192.168.10.11,min
 cd memcached/04-cluster-binary && sudo MEMCACHED_CLUSTER_NODES="mc1=192.168.10.11,mc2=192.168.10.12,mc3=192.168.10.13" bash install-memcached-node.sh
 cd elasticsearch/04-cluster-binary && sudo ES_CLUSTER_NODES="es1=192.168.10.11,es2=192.168.10.12,es3=192.168.10.13" bash install-es-node.sh
 cd elasticsearch/03-cluster && bash deploy.sh    # 一键 Elasticsearch 9.6 3 节点集群
-cd kibana && ./manage.sh docker deploy           # 先启动 elasticsearch/02-docker（提供 es-net），再启动 Kibana
+cd kibana && sudo ./manage.sh single deploy      # 裸机 Kibana 9.6（需 ES 9.6.0 可达，默认本机 9200）
+cd kibana && ./manage.sh docker deploy           # Docker Kibana 9.6（先启动 elasticsearch/02-docker 提供 es-net）
 ```
 
 每个子目录 README 均包含：架构说明、部署步骤、验证命令、故障演练、参数速查。
@@ -139,6 +140,8 @@ cd kibana && ./manage.sh docker deploy           # 先启动 elasticsearch/02-do
 ./manage.sh es docker deploy              # es 为 elasticsearch 别名：ES Docker 单机（es-net）
 ./manage.sh elasticsearch cluster deploy  # 一键 Elasticsearch 3 节点集群 + 校验
 ./manage.sh elasticsearch cluster verify  # 3 节点 / 3 主分片 1 副本 / 跨节点读写
+./manage.sh kibana single deploy          # 裸机 Kibana 9.6（需 ES 9.6.0 可达，默认本机 9200，需 root）
+./manage.sh kibana single verify          # 裸机 systemd active + /api/status available + ES 连通/health
 ./manage.sh kibana docker deploy          # Docker Kibana 9.6（依赖 ES 单机 Docker 的 es-net）
 ./manage.sh kibana docker verify          # Kibana healthy + /api/status available + ES 连通
 ```
@@ -172,6 +175,7 @@ cd kibana && ./manage.sh docker deploy           # 先启动 elasticsearch/02-do
 | **aarch64 信创（银河麒麟 V10 / 鲲鹏 920）** | ✅ 已实测 | Memcached 全 Docker 形态在麒麟 V10 aarch64（64KB 页 / cgroup v1 / 无外网）验证通过（见 `docs/memcached-arm-test-report.md`） |
 | 信创离线环境 | 📄 有专门指南 | Docker 静态安装、arm64 镜像离线导入、跨架构构建 twemproxy：见 `docs/arm-offline-deploy.md`；Redis 裸机二进制集群在 ARM64 源码编译自动使用 `MALLOC=libc` 规避 jemalloc 64KB 页问题 |
 | 新增裸机二进制集群 | 🔄 已通过静态校验 | Redis / MySQL / MinIO / EMQX / Memcached / Elasticsearch 的 `04-cluster-binary`（Redis 为 `05-cluster-binary`）脚本已通过 `bash scripts/ci-validate.sh`，待真机多节点实测后补充测试报告；部署前请先按各子目录 README 核对系统/离线包/端口与安全项 |
+| 新增 Kibana 裸机单机 | 🔄 已通过静态校验 | 新增 `kibana/01-standalone`（Kibana 9.6.0 官方 tarball + systemd，支持 x86_64/aarch64 离线包、SHA512 校验、ES 连通/health 校验与 `manage.sh single` 入口），待真机安装实测后补充测试报告 |
 
 > 架构要点：本库 Docker 形态依赖的官方镜像（memcached/redis/nginx/mysql/emqx/ubuntu/kafka/elasticsearch/kibana）均有多架构变体，
 > 用 `docker pull --platform linux/arm64` 即可取得；`03-cluster` 的 twemproxy 需源码编译，

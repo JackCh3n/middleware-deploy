@@ -51,7 +51,7 @@
 | Elasticsearch | 9300 | transport 节点间通信（裸机单机；Docker 单机/集群演示仅容器内，不映射宿主机） | 仅 ES 节点互信 / 本机 |
 | Elasticsearch 集群（单机演示映射） | 9200 / 9202 / 9204 | es1 / es2 / es3 HTTP API（均映射容器 9200） | 应用网段 + 运维网段 |
 | Elasticsearch 裸机二进制集群（每台） | 9200 / 9300 | 每台节点 HTTP API / transport（节点间通信） | 9200 应用+运维网段；9300 **仅 ES 节点互信** |
-| **Kibana** | 5601 | Web UI / API（Docker 单机；通过 `es-net` 访问 `elasticsearch:9200`） | 仅运维网段 |
+| **Kibana** | 5601 | Web UI / API（裸机单机 / Docker 单机；裸机默认连接 ES `http://127.0.0.1:9200`，Docker 通过 `es-net` 访问 `elasticsearch:9200`） | 仅运维网段 |
 | Keepalived VIP | 80 / 443 | VIP 上的业务流量 | 同 Nginx |
 
 ## 二、常用放行命令示例

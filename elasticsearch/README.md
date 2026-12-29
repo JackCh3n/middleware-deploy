@@ -81,7 +81,10 @@ elasticsearch/
 
 ## 4. 与 Kibana 配合
 
-`02-docker` 的 `es-net` 已显式命名（`name: es-net`），容器名/主机名固定为 `elasticsearch`，Kibana 方案可直接以 external 网络接入，无需依赖宿主机端口：
+Kibana 提供裸机单机（`kibana/01-standalone`）与 Docker 单机（`kibana/02-docker`）两种形态：
+
+- **裸机单机 Kibana**：默认直连 `http://127.0.0.1:9200`，可直接对接本目录 `01-standalone` 裸机 ES 单机；对接本目录 `04-cluster-binary` 或 `03-cluster` 集群时，通过 `KIBANA_ES_HOSTS="http://IP1:9200,http://IP2:9200,http://IP3:9200"` 指定可达节点（Docker 集群需使用宿主机映射端口 9200/9202/9204 或节点实际可达端口）；
+- **Docker 单机 Kibana**：`02-docker` 的 `es-net` 已显式命名（`name: es-net`），容器名/主机名固定为 `elasticsearch`，Kibana 方案可直接以 external 网络接入，无需依赖宿主机端口：
 
 ```yaml
 # Kibana 侧 compose 关键片段（实际以 Kibana 方案为准）

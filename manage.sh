@@ -16,7 +16,8 @@
 #   ./manage.sh memcached cluster-binary verify # Memcached 裸机二进制 3 节点分片验证
 #   ./manage.sh elasticsearch cluster-binary verify # ES 裸机二进制 3 节点集群验证
 #   ./manage.sh es        docker deploy       # es 为 elasticsearch 别名，启动 ES Docker 单机
-#   ./manage.sh kibana    docker deploy       # 启动 Kibana（依赖 ES 单机 Docker 的 es-net）
+#   ./manage.sh kibana    single deploy       # 启动 Kibana 裸机单机（需 ES 9.6.0 可达）
+#   ./manage.sh kibana    docker deploy       # 启动 Kibana Docker（依赖 ES 单机 Docker 的 es-net）
 #   ./manage.sh help                          # 打印全局用法矩阵
 #
 # 形态与动作由各中间件自己的 manage.sh 定义与校验，本脚本只做转发。
@@ -74,7 +75,9 @@ usage() {
  (别名 es) single|docker|cluster|cluster-binary     cluster node-stop/start   故障演练启停单节点
                                                      cluster-binary deploy     裸机二进制 3节点(每台执行一次)
                                                      upgrade <版本>            逐节点滚动升级(需本地镜像)
- kibana   docker                                     docker deploy             依赖 ES 单机 Docker(es-net)
+ kibana   single|docker                              single deploy             裸机单机(需 ES 9.6.0 可达, root)
+                                                     single verify             systemd/API available/ES 连通校验
+                                                     docker deploy             依赖 ES 单机 Docker(es-net)
                                                      docker verify             容器/API/ES 连通校验
 --------------------------------------------------------------
  说明：
