@@ -3,12 +3,18 @@
 本目录提供 Elasticsearch 9.6.0 在 Linux 裸机上的单机部署脚本：使用官方 tarball（**自带 JDK，无需系统 Java**），以 systemd 服务 `elasticsearch` 托管，单机发现模式（`discovery.type: single-node`）。内网演练默认关闭 security / enrollment / ML / GeoIP 在线下载，仅适用于隔离内网或测试环境。
 
 - 版本：**9.6.0**
-- 官方 tarball：`elasticsearch-9.6.0-linux-x86_64.tar.gz`
-  - 下载地址：`https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-9.6.0-linux-x86_64.tar.gz`
-  - 大小：`851,238,622` 字节
-  - SHA512：`7a8f2dc3e808ec3846da9cec21a5ddcba8cbac570d5180e35efe1dc990eef2399be25edebb21362524ad40b0cf8fdc7a956dffe95c99901dd15f4df1a54e255e`
+- 官方下载页：`https://www.elastic.co/downloads/elasticsearch`（选择 Linux x86_64 / aarch64）
+- 官方 tarball（两架构均内置官方 SHA512）：
+  - x86_64：`elasticsearch-9.6.0-linux-x86_64.tar.gz`
+    - 下载地址：`https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-9.6.0-linux-x86_64.tar.gz`
+    - 大小：`851,238,622` 字节
+    - SHA512：`7a8f2dc3e808ec3846da9cec21a5ddcba8cbac570d5180e35efe1dc990eef2399be25edebb21362524ad40b0cf8fdc7a956dffe95c99901dd15f4df1a54e255e`
+  - aarch64（ARM64）：`elasticsearch-9.6.0-linux-aarch64.tar.gz`
+    - 下载地址：`https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-9.6.0-linux-aarch64.tar.gz`
+    - 大小：`699,175,368` 字节
+    - SHA512：`bfacf4602ce667a17fbc883de87b27bb2b41507c182d306a562b373daade0029490e2e488ec5f265ee099ed75d311e56ae844b31221ec40d8afbedaa90c90afd`
 - 运行时依赖：**无系统 Java 依赖**（tarball 内含 `/opt/elasticsearch/jdk`）；系统需要 `curl`、`tar`、`sha512sum`、`useradd`/`groupadd`、`systemctl`（缺失时才尝试通过 yum/apt 安装，已有时离线不访问软件源）
-- 兼容系统：CentOS/RHEL 7/8/9（yum 分支）、Ubuntu 20.04/22.04（apt 分支），要求 systemd 环境；**CentOS 7.9 可运行**
+- 兼容系统：CentOS/RHEL 7/8/9（yum 分支）、银河麒麟 Kylin V10（yum 分支）、Ubuntu 20.04/22.04（apt 分支），支持 **x86_64 / aarch64**，要求 systemd 环境；**CentOS 7.9 可运行**
 - 默认端口：HTTP `9200`（`network.host: 0.0.0.0`）、transport `9300`（单机不参与集群通信）
 - 默认配置：堆 `-Xms512m -Xmx512m`；`xpack.security.enabled: false`、`xpack.security.enrollment.enabled: false`、`xpack.ml.enabled: false`、`ingest.geoip.downloader.enabled: false`
 - 系统参数：`vm.max_map_count >= 262144`（默认通常为 65530，脚本会自动检查/设置并持久化到 `/etc/sysctl.d/99-elasticsearch.conf`）
@@ -24,9 +30,9 @@ sudo ../manage.sh single deploy
 
 脚本执行流程：
 
-1. 校验 root、模板文件（`elasticsearch.yml` / `elasticsearch.service`）、版本号与参数合法性，识别操作系统（yum / apt 双分支）并检查基础工具（已有工具时不访问软件源）；
+1. 校验 root、模板文件（`elasticsearch.yml` / `elasticsearch.service`）、版本号、CPU 架构（x86_64/aarch64，可用 `ES_ARCH` 覆盖）与参数合法性，识别操作系统（yum / apt 双分支）并检查基础工具（已有工具时不访问软件源）；
 2. 检查 `vm.max_map_count`：小于 `262144` 时执行 `sysctl -w vm.max_map_count=262144` 并持久化写入 `/etc/sysctl.d/99-elasticsearch.conf`；设置/写入失败会明确报错并提示以 root 处理；
-3. 定位本地安装包（优先 `ELASTICSEARCH_TARBALL` → `ES_TARBALL` → 脚本同目录 → `/usr/local/src/`），均未找到才按 `ELASTICSEARCH_DOWNLOAD_URL`（默认官方地址）下载；校验 SHA512（9.6.0 内置官方值；支持 `ELASTICSEARCH_SHA512` 覆盖、`ELASTICSEARCH_SKIP_CHECKSUM=1` 跳过校验但仍做 `tar -tzf` 完整性检查），失败立即退出；
+3. 定位本地安装包（优先 `ELASTICSEARCH_TARBALL` → `ES_TARBALL` → 脚本同目录 → `/usr/local/src/`），均未找到才按 `ELASTICSEARCH_DOWNLOAD_URL`（默认官方地址）下载；校验 SHA512（9.6.0 x86_64/aarch64 均内置官方值；支持 `ELASTICSEARCH_SHA512` 覆盖、`ELASTICSEARCH_SKIP_CHECKSUM=1` 跳过校验但仍做 `tar -tzf` 完整性检查），失败立即退出；
 4. 使用 `tar --no-same-owner -xzf` 解压到临时目录，忽略大量“不可信的旧时间戳”stderr 警告，但严格检查退出码与解压结果（`bin/elasticsearch`、`config/jvm.options`、`config/log4j2.properties`）；
 5. 停止已有 `elasticsearch` 服务并检查 `9200`/`9300` 端口；
 6. 创建系统用户组/无登录系统用户 `elasticsearch`（nologin）；
@@ -42,18 +48,20 @@ sudo ../manage.sh single deploy
 
 ## 2. 离线准备（无外网环境）
 
-脚本优先使用本地安装包，不会访问网络。把下面文件放到 `/usr/local/src/` 或 `01-standalone/` 目录即可（也可用环境变量显式指定）：
+脚本优先使用本地安装包，不会访问网络。把下面对应架构的文件放到 `/usr/local/src/` 或 `01-standalone/` 目录即可（也可用环境变量显式指定）；官方下载页：`https://www.elastic.co/downloads/elasticsearch`：
 
 | 文件 | 下载地址 | 大小 | SHA512 |
 | --- | --- | --- | --- |
 | `elasticsearch-9.6.0-linux-x86_64.tar.gz` | `https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-9.6.0-linux-x86_64.tar.gz` | `851,238,622` 字节 | `7a8f2dc3e808ec3846da9cec21a5ddcba8cbac570d5180e35efe1dc990eef2399be25edebb21362524ad40b0cf8fdc7a956dffe95c99901dd15f4df1a54e255e` |
+| `elasticsearch-9.6.0-linux-aarch64.tar.gz` | `https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-9.6.0-linux-aarch64.tar.gz` | `699,175,368` 字节 | `bfacf4602ce667a17fbc883de87b27bb2b41507c182d306a562b373daade0029490e2e488ec5f265ee099ed75d311e56ae844b31221ec40d8afbedaa90c90afd` |
 
 说明：
 
 - 安装包**自带 JDK**，无需准备系统 Java 或额外 JDK 包；
+- 脚本按 `uname -m` 自动选择对应架构包（x86_64/aarch64），也可通过 `ES_ARCH=x86_64|aarch64` 显式指定；
 - 不准备本地包且无法访问官方地址时，可设置 `ELASTICSEARCH_DOWNLOAD_URL` 指向内网镜像；
 - 解压时可能出现大量 `time stamp ... is in the future` 类 stderr 警告（旧时间戳），脚本已忽略但仍检查 tar 退出码和解压结果；
-- 离线校验示例：`sha512sum /usr/local/src/elasticsearch-9.6.0-linux-x86_64.tar.gz`；
+- 离线校验示例：`sha512sum /usr/local/src/elasticsearch-9.6.0-linux-x86_64.tar.gz`（ARM64 替换为 `...-linux-aarch64.tar.gz`）；
 - 若需跳过 SHA512（例如内网重新打包的包），设置 `ELASTICSEARCH_SKIP_CHECKSUM=1`，脚本仍会执行 `tar -tzf` 完整性检查；正式环境建议保持校验开启。
 
 典型离线安装命令：
@@ -61,8 +69,9 @@ sudo ../manage.sh single deploy
 ```bash
 cd elasticsearch/01-standalone
 sudo bash install-elasticsearch.sh
-# 或显式指定包路径 / 使用内网镜像
+# 或显式指定包路径 / 使用内网镜像（ARM64 替换为 aarch64 包）
 sudo ELASTICSEARCH_TARBALL=/usr/local/src/elasticsearch-9.6.0-linux-x86_64.tar.gz bash install-elasticsearch.sh
+sudo ELASTICSEARCH_TARBALL=/usr/local/src/elasticsearch-9.6.0-linux-aarch64.tar.gz bash install-elasticsearch.sh
 sudo ELASTICSEARCH_DOWNLOAD_URL=http://mirror.example.com/elasticsearch/elasticsearch-9.6.0-linux-x86_64.tar.gz bash install-elasticsearch.sh
 ```
 
@@ -71,10 +80,11 @@ sudo ELASTICSEARCH_DOWNLOAD_URL=http://mirror.example.com/elasticsearch/elastics
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `ES_VER` | `9.6.0` | 目标版本，也接受 `v9.6.0`（自动去掉 `v`）；非 9.6.0 未内置 SHA512，需配合 `ELASTICSEARCH_SHA512` 或跳过校验 |
+| `ES_ARCH` | `uname -m` 自动识别 | 目标架构：`x86_64` / `aarch64`（也接受 `amd64` / `arm64`） |
 | `ELASTICSEARCH_TARBALL` | 空 | 指定本地安装包路径（最高优先级，跳过本地查找与下载） |
 | `ES_TARBALL` | 空 | `ELASTICSEARCH_TARBALL` 的兼容别名 |
 | `ELASTICSEARCH_DOWNLOAD_URL` | 官方 artifacts 地址 | 覆盖下载地址（例如内网镜像） |
-| `ELASTICSEARCH_SHA512` | 9.6.0 内置值 | 覆盖安装包 SHA512（128 位 hex，大小写不敏感） |
+| `ELASTICSEARCH_SHA512` | 9.6.0 x86_64/aarch64 内置值 | 覆盖安装包 SHA512（128 位 hex，大小写不敏感） |
 | `ELASTICSEARCH_SKIP_CHECKSUM` | `0` | 设为 `1` 跳过 SHA512（仍做 tar 完整性检查） |
 | `ES_CLUSTER_NAME` | `middleware-es` | `cluster.name` |
 | `ES_NODE_NAME` | `es-node-1` | `node.name` |
@@ -197,7 +207,7 @@ journalctl -u elasticsearch -f
 - **重复执行安装脚本**：先停止旧服务 → 替换 `/opt/elasticsearch` → 复制包内 `config/` 并按模板重新生成 `/etc/elasticsearch/elasticsearch.yml` 与 `jvm.options.d/heap.options` → 保留 `/var/lib/elasticsearch` 数据 → 重启验证；如曾手工修改 `/etc/elasticsearch` 配置，重装前请先备份（模板文件会被覆盖）；
 - **手动升级步骤**：执行 `../manage.sh single upgrade 9.7.0`（接受 `9.7.0` 或 `v9.7.0`）只打印步骤，不自动执行；大致流程：
   1. 停服并备份 `/etc/elasticsearch`、`/var/lib/elasticsearch`；
-  2. 准备新版本 `elasticsearch-<版本>-linux-x86_64.tar.gz` 与官方 SHA512；
+  2. 准备新版本对应架构的 `elasticsearch-<版本>-linux-<x86_64|aarch64>.tar.gz` 与官方 SHA512（下载页：`https://www.elastic.co/downloads/elasticsearch`）；
   3. 执行 `ES_VER=<版本> ELASTICSEARCH_TARBALL=/path/... ELASTICSEARCH_SHA512=<sha512> bash install-elasticsearch.sh`（脚本保留数据目录、重新生成配置并重启验证），或手工解压替换 `/opt/elasticsearch` 后 `systemctl restart elasticsearch`；
   4. 验证版本（`curl http://127.0.0.1:9200/` 的 `version.number`）、health 与 `../manage.sh single verify`；
   5. 回滚：停服后恢复备份的 `/opt/elasticsearch`（旧二进制）、`/etc/elasticsearch`、`/var/lib/elasticsearch`，再启动验证。**Elasticsearch 不支持就地降级数据目录**，升级前必须备份数据目录或创建 Snapshot 快照，回滚需恢复升级前备份；

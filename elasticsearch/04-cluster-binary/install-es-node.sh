@@ -2,6 +2,7 @@
 # =============================================================================
 # Elasticsearch 9.6.0 裸机二进制三节点集群 —— 单节点安装脚本
 # 兼容：CentOS/RHEL 7/8/9、银河麒麟 V10（yum 分支）、Ubuntu 20.04/22.04
+# 架构：自动识别 x86_64 / aarch64（官方下载页：https://www.elastic.co/downloads/elasticsearch ）
 #
 # 用法（三台机器分别执行，ES_CLUSTER_NODES 三台保持一致）：
 #   sudo ES_CLUSTER_NODES="es1=192.168.10.11,es2=192.168.10.12,es3=192.168.10.13" \
@@ -47,6 +48,7 @@ if [ -z "${ES_HEAP_OPTS:-}" ]; then
   ES_HEAP_OPTS="-Xms512m -Xmx512m"
 fi
 ES_960_SHA512_X86_64="7a8f2dc3e808ec3846da9cec21a5ddcba8cbac570d5180e35efe1dc990eef2399be25edebb21362524ad40b0cf8fdc7a956dffe95c99901dd15f4df1a54e255e"
+ES_960_SHA512_AARCH64="bfacf4602ce667a17fbc883de87b27bb2b41507c182d306a562b373daade0029490e2e488ec5f265ee099ed75d311e56ae844b31221ec40d8afbedaa90c90afd"
 
 WORK_TMP=""
 cleanup() {
@@ -238,9 +240,11 @@ expected_sha512() {
     printf '%s' "${ELASTICSEARCH_SHA512}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]'
     return 0
   fi
-  if [ "${ES_VER}" = "9.6.0" ] && [ "${ES_ARCH}" = "x86_64" ]; then
-    printf '%s' "${ES_960_SHA512_X86_64}"
-  fi
+  case "${ES_VER}:${ES_ARCH}" in
+    9.6.0:x86_64)  printf '%s' "${ES_960_SHA512_X86_64}" ;;
+    9.6.0:aarch64) printf '%s' "${ES_960_SHA512_AARCH64}" ;;
+    *)             ;;
+  esac
 }
 download_file() {
   local url="$1" dest="$2" tmp="${2}.part"
@@ -288,6 +292,7 @@ if [ -z "${TARBALL}" ]; then
   TARBALL="${SRC_ROOT}/${TARBALL_NAME}"
   info "未发现本地安装包，开始下载：${DOWNLOAD_URL}"
   download_file "${DOWNLOAD_URL}" "${TARBALL}" || error "Elasticsearch 安装包下载失败：${DOWNLOAD_URL}
+       官方下载页：https://www.elastic.co/downloads/elasticsearch（选择 Linux ${ES_ARCH} 包）
        离线安装请手动下载 ${TARBALL_NAME}，放到 ${SRC_ROOT}/ 或脚本同目录 ${SCRIPT_DIR}/ 后重试；
        也可通过 ELASTICSEARCH_TARBALL=/path/to/${TARBALL_NAME} 指定。"
 fi

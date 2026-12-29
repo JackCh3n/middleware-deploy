@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Elasticsearch 9.6.0 裸机单机一键安装脚本（CentOS 7/8/9 + Ubuntu 20.04/22.04 双分支兼容）
+# Elasticsearch 9.6.0 裸机单机一键安装脚本（CentOS/RHEL 7/8/9、Kylin V10 + Ubuntu 20.04/22.04 双分支兼容）
 #
 # 版本：默认 Elasticsearch 9.6.0（官方 tarball 自带 JDK，无需系统 Java）
+# 架构：支持 x86_64 / aarch64（官方下载页：https://www.elastic.co/downloads/elasticsearch ）
 # 流程：系统/依赖检查 → 检查/设置 vm.max_map_count（262144）→ 定位或下载 tarball
 #       → SHA512/完整性校验 → 解压到临时目录（忽略旧时间戳 stderr 警告，检查退出码与结果）
 #       → 停止旧服务并检查端口 → 创建无登录系统用户 elasticsearch
@@ -16,15 +17,18 @@
 #   sudo bash install-elasticsearch.sh
 #
 # 离线安装（无外网环境）：
-#   将 elasticsearch-9.6.0-linux-x86_64.tar.gz 放到本脚本同目录或 /usr/local/src/ 后执行，
-#   脚本优先使用本地包并跳过下载；也可用 ELASTICSEARCH_TARBALL=/path/xxx.tar.gz 指定。
+#   将 elasticsearch-9.6.0-linux-x86_64.tar.gz 或 elasticsearch-9.6.0-linux-aarch64.tar.gz
+#   放到本脚本同目录或 /usr/local/src/ 后执行，脚本优先使用本地包并跳过下载；
+#   也可用 ELASTICSEARCH_TARBALL=/path/xxx.tar.gz 指定。
+#   官方下载页：https://www.elastic.co/downloads/elasticsearch
 #
 # 支持的环境变量：
 #   ES_VER=9.6.0                     目标版本（也接受 v9.6.0，脚本自动去掉 v 前缀）
+#   ES_ARCH=<uname -m>               目标架构：x86_64 / aarch64（也接受 amd64 / arm64）
 #   ELASTICSEARCH_TARBALL=/path/x.tar.gz  指定本地安装包（最高优先级；ES_TARBALL 为兼容别名）
 #   ES_TARBALL=/path/x.tar.gz        指定本地安装包（别名）
 #   ELASTICSEARCH_DOWNLOAD_URL=https://...  覆盖下载地址（例如内网镜像）
-#   ELASTICSEARCH_SHA512=<128位hex>  覆盖安装包 SHA512（9.6.0 已内置官方校验值）
+#   ELASTICSEARCH_SHA512=<128位hex>  覆盖安装包 SHA512（9.6.0 x86_64/aarch64 已内置官方校验值）
 #   ELASTICSEARCH_SKIP_CHECKSUM=1    跳过 SHA512 校验（仍会做 tar 完整性检查）
 #   ES_CLUSTER_NAME=middleware-es    集群名
 #   ES_NODE_NAME=es-node-1           节点名
@@ -40,6 +44,7 @@ set -euo pipefail
 
 # ------------------------------ 常量与路径 -----------------------------------
 ES_VER="${ES_VER:-9.6.0}"
+ES_ARCH_RAW="${ES_ARCH:-$(uname -m)}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-120}"
 MAX_MAP_COUNT="262144"
 MAX_MAP_COUNT_FILE="/etc/sysctl.d/99-elasticsearch.conf"
@@ -58,7 +63,8 @@ ES_LOG_DIR="${ES_LOG_DIR:-/var/log/elasticsearch}"
 if [ -z "${ES_HEAP_OPTS:-}" ]; then
   ES_HEAP_OPTS="-Xms512m -Xmx512m"
 fi
-ES_960_SHA512="7a8f2dc3e808ec3846da9cec21a5ddcba8cbac570d5180e35efe1dc990eef2399be25edebb21362524ad40b0cf8fdc7a956dffe95c99901dd15f4df1a54e255e"
+ES_960_SHA512_X86_64="7a8f2dc3e808ec3846da9cec21a5ddcba8cbac570d5180e35efe1dc990eef2399be25edebb21362524ad40b0cf8fdc7a956dffe95c99901dd15f4df1a54e255e"
+ES_960_SHA512_AARCH64="bfacf4602ce667a17fbc883de87b27bb2b41507c182d306a562b373daade0029490e2e488ec5f265ee099ed75d311e56ae844b31221ec40d8afbedaa90c90afd"
 # -----------------------------------------------------------------------------
 
 # 运行时状态变量（清理 trap / 汇总使用）
@@ -154,12 +160,18 @@ case "${ES_HTTP_HOST}" in
 esac
 PROBE_BASE="http://${PROBE_HOST}:${ES_HTTP_PORT}"
 
+case "${ES_ARCH_RAW}" in
+  x86_64|amd64)  ES_ARCH="x86_64" ;;
+  aarch64|arm64) ES_ARCH="aarch64" ;;
+  *) error "不支持的 CPU 架构：${ES_ARCH_RAW}（仅支持 x86_64 / aarch64）" ;;
+esac
+
 trap cleanup EXIT
 
-TARBALL_NAME="elasticsearch-${ES_VER}-linux-x86_64.tar.gz"
+TARBALL_NAME="elasticsearch-${ES_VER}-linux-${ES_ARCH}.tar.gz"
 DOWNLOAD_URL="${ELASTICSEARCH_DOWNLOAD_URL:-https://artifacts.elastic.co/downloads/elasticsearch/${TARBALL_NAME}}"
 
-info "开始安装 Elasticsearch ${ES_VER}（裸机单机形态，自带 JDK，无需系统 Java）..."
+info "开始安装 Elasticsearch ${ES_VER}（裸机单机形态，架构：${ES_ARCH}，自带 JDK，无需系统 Java）..."
 
 # ---------- 1. 操作系统识别与依赖检查（yum / apt 双分支） ----------
 [ -r /etc/os-release ] || error "未找到 /etc/os-release，无法识别操作系统"
@@ -192,8 +204,17 @@ case "${OS_ID}" in
         ;;
     esac
     ;;
+  kylin)
+    # 银河麒麟 V10（yum/RPM 体系）；VERSION_ID 可能是 V10 / 10 / 10SPx
+    KYLIN_MAJOR="${OS_VER#[Vv]}"
+    KYLIN_MAJOR="${KYLIN_MAJOR%%[!0-9]*}"
+    case "${KYLIN_MAJOR}" in
+      10) PKG_MGR="yum" ;;
+      *) error "仅支持 Kylin V10，当前版本：${OS_VER:-未知}" ;;
+    esac
+    ;;
   *)
-    error "不支持的操作系统：${OS_ID:-未知}（仅支持 ubuntu / centos|rhel|rocky|almalinux|ol）"
+    error "不支持的操作系统：${OS_ID:-未知}（仅支持 ubuntu / centos|rhel|rocky|almalinux|ol / kylin V10）"
     ;;
 esac
 
@@ -275,9 +296,10 @@ expected_sha512() {
     printf '%s' "${ELASTICSEARCH_SHA512}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]'
     return 0
   fi
-  case "${ES_VER}" in
-    9.6.0) printf '%s' "${ES_960_SHA512}" ;;
-    *)     printf '%s' "" ;;
+  case "${ES_VER}:${ES_ARCH}" in
+    9.6.0:x86_64)  printf '%s' "${ES_960_SHA512_X86_64}" ;;
+    9.6.0:aarch64) printf '%s' "${ES_960_SHA512_AARCH64}" ;;
+    *)             printf '%s' "" ;;
   esac
 }
 
@@ -292,7 +314,7 @@ verify_tarball() {  # $1=文件 $2=期望 sha512 $3=是否跳过(0/1)
     return 0
   fi
   if [ -z "${expected}" ]; then
-    error "未内置 Elasticsearch ${ES_VER} 的 SHA512，请通过 ELASTICSEARCH_SHA512=<128位hex> 指定，或设置 ELASTICSEARCH_SKIP_CHECKSUM=1 跳过（仍做 tar 完整性检查）"
+    error "未内置 Elasticsearch ${ES_VER}（${ES_ARCH}）的 SHA512，请通过 ELASTICSEARCH_SHA512=<128位hex> 指定，或设置 ELASTICSEARCH_SKIP_CHECKSUM=1 跳过（仍做 tar 完整性检查）"
   fi
   command -v sha512sum >/dev/null 2>&1 || error "未找到 sha512sum，无法校验安装包 SHA512（coreutils）"
   info "计算安装包 SHA512（文件约 850MB，请稍候）：${file}"
@@ -352,6 +374,7 @@ if [ -z "${TARBALL}" ]; then
   TARBALL="${SRC_ROOT}/${TARBALL_NAME}"
   if ! download_file "${DOWNLOAD_URL}" "${TARBALL}"; then
     error "Elasticsearch 安装包下载失败：${DOWNLOAD_URL}
+       官方下载页：https://www.elastic.co/downloads/elasticsearch（选择 Linux ${ES_ARCH} 包）
        离线安装请手动下载 ${TARBALL_NAME}，放到 ${SRC_ROOT}/ 或脚本同目录 ${SCRIPT_DIR}/ 后重新执行；
        也可通过 ELASTICSEARCH_TARBALL=/path/to/${TARBALL_NAME}（或 ES_TARBALL）显式指定，
        或设置 ELASTICSEARCH_DOWNLOAD_URL 指向内网镜像。"

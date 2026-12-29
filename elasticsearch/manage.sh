@@ -760,9 +760,10 @@ upgrade_single() {  # $1=目标版本号（无 v）：仅打印手动升级步�
        sudo systemctl stop elasticsearch
        sudo cp -a /etc/elasticsearch /etc/elasticsearch.bak-\$(date +%F-%H%M%S)
        sudo cp -a /var/lib/elasticsearch /var/lib/elasticsearch.bak-\$(date +%F-%H%M%S)
-  2. 准备 Elasticsearch ${ver} 安装包（elasticsearch-${ver}-linux-x86_64.tar.gz）及官方 SHA512，
-     离线机放到 /usr/local/src 或脚本同目录，或显式指定 ELASTICSEARCH_TARBALL：
-       sudo ES_VER=${ver} ELASTICSEARCH_TARBALL=/usr/local/src/elasticsearch-${ver}-linux-x86_64.tar.gz \\
+  2. 准备 Elasticsearch ${ver} 安装包（按本机架构选择 elasticsearch-${ver}-linux-x86_64.tar.gz 或
+     elasticsearch-${ver}-linux-aarch64.tar.gz）及官方 SHA512，官方下载页：
+     https://www.elastic.co/downloads/elasticsearch （离线机放到 /usr/local/src 或脚本同目录，或显式指定 ELASTICSEARCH_TARBALL）：
+       sudo ES_VER=${ver} ELASTICSEARCH_TARBALL=/usr/local/src/elasticsearch-${ver}-linux-<x86_64|aarch64>.tar.gz \\
             ELASTICSEARCH_SHA512=<新版本官方 SHA512> bash ${SINGLE_DIR}/install-elasticsearch.sh
        # 安装脚本会停止旧服务、替换 /opt/elasticsearch、复制包内 config/ 并按模板重新生成
        # /etc/elasticsearch/elasticsearch.yml 与 jvm.options.d/heap.options，保留 /var/lib/elasticsearch 数据；

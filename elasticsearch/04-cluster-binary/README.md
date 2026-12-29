@@ -56,12 +56,12 @@
    ES_CLUSTER_NODES="es1=192.168.10.21,es2=192.168.10.22,es3=192.168.10.23"
    ```
 5. 内存建议：每台至少 2GB 可用内存；默认堆 `-Xms512m -Xmx512m`，生产按机器内存调整（不超过物理内存 50%，且不超过 31GB 压缩指针上限）；
-6. 离线环境：准备对应架构安装包 `elasticsearch-9.6.0-linux-x86_64.tar.gz` 或 `elasticsearch-9.6.0-linux-aarch64.tar.gz`，放到 `/usr/local/src/` 或本目录（或 `ES_TARBALL=/path/...` 指定）。
+6. 离线环境：准备对应架构安装包 `elasticsearch-9.6.0-linux-x86_64.tar.gz` 或 `elasticsearch-9.6.0-linux-aarch64.tar.gz`，放到 `/usr/local/src/` 或本目录（或 `ES_TARBALL=/path/...` 指定）；官方下载页：`https://www.elastic.co/downloads/elasticsearch`（选择 Linux x86_64 / aarch64）。
 
 | 离线文件 | 下载地址 | 说明 |
 | --- | --- | --- |
-| `elasticsearch-9.6.0-linux-x86_64.tar.gz` | `https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-9.6.0-linux-x86_64.tar.gz` | 内置 JDK；脚本内置 x86_64 SHA512 强校验 |
-| `elasticsearch-9.6.0-linux-aarch64.tar.gz` | `https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-9.6.0-linux-aarch64.tar.gz` | ARM64；未内置 SHA512，可设置 `ELASTICSEARCH_SHA512` |
+| `elasticsearch-9.6.0-linux-x86_64.tar.gz` | `https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-9.6.0-linux-x86_64.tar.gz` | 内置 JDK；`851,238,622` 字节；脚本内置 x86_64 SHA512 强校验 |
+| `elasticsearch-9.6.0-linux-aarch64.tar.gz` | `https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-9.6.0-linux-aarch64.tar.gz` | 内置 JDK（ARM64）；`699,175,368` 字节；脚本内置 aarch64 SHA512 强校验 |
 
 ## 4. 三台部署
 
@@ -123,7 +123,7 @@ bash verify.sh
 | `ES_VER` | `9.6.0` | 目标版本（接受 `9.6.0` 或 `v9.6.0`） |
 | `ES_TARBALL` / `ELASTICSEARCH_TARBALL` | 空 | 指定本地安装包路径（最高优先级） |
 | `ELASTICSEARCH_DOWNLOAD_URL` | 官方地址 | 覆盖下载地址（内网镜像） |
-| `ELASTICSEARCH_SHA512` | x86_64/9.6.0 内置值 | 覆盖安装包 SHA512 |
+| `ELASTICSEARCH_SHA512` | 9.6.0 x86_64/aarch64 内置值 | 覆盖安装包 SHA512 |
 | `ELASTICSEARCH_SKIP_CHECKSUM` | `0` | 设为 `1` 跳过 SHA512 校验（仍做 tar 完整性检查） |
 | `ES_HEAP_OPTS` | `-Xms512m -Xmx512m` | JVM 堆参数，写入 `jvm.options.d/heap.options` |
 | `ES_HTTP_PORT` | `9200` | HTTP 端口（三台一致） |
