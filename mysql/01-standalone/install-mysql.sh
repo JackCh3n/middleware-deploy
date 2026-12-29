@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # =============================================================================
 # MySQL 8.4 LTS 裸机单机安装脚本
-#   - 主路径（EL8/EL9、Ubuntu 22.04/24.04）：安装 MySQL 8.4 LTS 服务端（当前 8.4.13）
+#   - 主路径（EL8/EL9、Kylin V10 默认 el/8、Ubuntu 22.04/24.04 x86_64）：安装 MySQL 8.4 LTS 服务端（当前 8.4.13）
 #   - 兼容分支（EL7、Ubuntu 20.04）：保留 MySQL 8.0 源/发行版包（8.0 已于 2026-04-30 EOL，
-#     仅用于存量系统过渡；详细原因见 README 顶部「版本基线」说明）
+#     仅用于存量系统过渡；详细原因见 01-standalone/README.md「版本基线与下载」说明）
 # 流程：安装 MySQL 服务端 -> 备份并安装本目录 my.cnf -> 启动并设开机自启
 #       -> CentOS 提取临时密码并尝试自动改密 -> mysqladmin ping 验证
 # 官方下载页：https://dev.mysql.com/downloads/mysql/ ；官方源页面：
 #   YUM https://dev.mysql.com/downloads/repo/yum/ ；APT https://dev.mysql.com/downloads/repo/apt/
-#   官方提供 x86_64 / ARM64（aarch64）平台包/仓库，脚本由系统包管理器按本机架构选择
+# 官方 Linux Generic 8.4.13 包（glibc 2.28+）：
+#   x86_64 https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13-linux-glibc2.28-x86_64.tar.xz
+#   aarch64 https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13-linux-glibc2.28-aarch64.tar.xz
+# 说明：官方 YUM 源提供 x86_64 与 aarch64 仓库（EL8/EL9/Kylin 默认 el8 均可用）；官方 Ubuntu APT
+#   仓库当前仅提供 amd64 包（binary-arm64 不存在），Ubuntu ARM64 请使用上面的 aarch64 通用包手动部署。
 # 用法：将本脚本与 my.cnf 放在同一目录，以 root 执行：bash install-mysql.sh
 # =============================================================================
 set -euo pipefail
@@ -18,6 +22,7 @@ set -euo pipefail
 # 要求长度 >= 8 且同时包含大写字母、小写字母、数字、特殊字符。
 # ChangeMe_123 不含特殊字符，不满足策略，仅作占位，必须修改。
 MYSQL_ROOT_PASS="ChangeMe_123"
+MYSQL_EL_REPO_MAJOR="${MYSQL_EL_REPO_MAJOR:-8}"   # Kylin V10 使用的 MySQL 官方 EL 仓库主版本（7/8/9，默认 el8）
 
 # ------------------------- 常量与工具函数 -------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -55,7 +60,7 @@ PKG_MGR=""    # yum / apt
 SVC_NAME=""   # CentOS 服务名 mysqld，Ubuntu 服务名 mysql
 
 case "${OS_ID}" in
-  centos|rhel|rocky|almalinux)
+  centos|rhel|rocky|almalinux|ol)
     PKG_MGR="yum"
     SVC_NAME="mysqld"
     EL_VER="${OS_VERSION%%.*}"
@@ -71,19 +76,21 @@ case "${OS_ID}" in
       9) REPO_RPM="${RPM84_EL9}"; MYSQL_SERIES="8.4 LTS" ;;
       *) die "不支持的 EL 版本：${OS_VERSION}（仅支持 7/8/9）" ;;
     esac
-    if [ "${EL_VER}" = "7" ]; then
-      log "安装 mysql80 社区源 RPM：${REPO_RPM}"
-    else
-      log "安装 mysql84 社区源 RPM：${REPO_RPM}"
-    fi
-    yum install -y "${REPO_RPM}" || die "社区源 RPM 安装失败，请检查外网连通性"
-    if [ "${EL_VER}" = "8" ]; then
-      # EL8 的 AppStream 仓库自带 mysql 模块，会屏蔽社区版 mysql-community-server，必须先禁用
-      log "EL8：禁用 AppStream 内置 mysql 模块"
-      yum module disable -y mysql || warn "禁用 mysql 模块失败（若系统无该模块可忽略）"
-    fi
-    log "安装 mysql-community-server（MySQL ${MYSQL_SERIES}）"
-    yum install -y mysql-community-server || die "mysql-community-server 安装失败"
+    ;;
+  kylin)
+    # 银河麒麟 V10（yum/RPM 体系）；默认使用 MySQL 8.4 官方 el/8 仓库（x86_64/aarch64 均有）
+    PKG_MGR="yum"
+    SVC_NAME="mysqld"
+    KYLIN_MAJOR="${OS_VERSION#[Vv]}"
+    KYLIN_MAJOR="${KYLIN_MAJOR%%[!0-9]*}"
+    [ "${KYLIN_MAJOR}" = "10" ] || die "仅支持银河麒麟 Kylin V10，当前版本：${OS_VERSION:-未知}"
+    EL_VER="${MYSQL_EL_REPO_MAJOR}"
+    case "${EL_VER}" in
+      7) REPO_RPM="${RPM80_EL7}"; MYSQL_SERIES="8.0（EL7 兼容分支，已 EOL）" ;;
+      8) REPO_RPM="${RPM84_EL8}"; MYSQL_SERIES="8.4 LTS" ;;
+      9) REPO_RPM="${RPM84_EL9}"; MYSQL_SERIES="8.4 LTS" ;;
+      *) die "MYSQL_EL_REPO_MAJOR 仅支持 7/8/9，当前：${EL_VER}" ;;
+    esac
     ;;
   ubuntu|debian)
     PKG_MGR="apt"
@@ -91,6 +98,9 @@ case "${OS_ID}" in
     CODENAME="${VERSION_CODENAME:-}"
     case "${CODENAME}" in
       jammy|noble)
+        if [ "${OS_ID}" = "ubuntu" ] && { [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; }; then
+          die "MySQL 官方 APT 仓库当前未提供 mysql-8.4-lts arm64 包（binary-arm64 不存在）；Ubuntu ARM64 请使用官方通用包 mysql-8.4.13-linux-glibc2.28-aarch64.tar.xz 手动部署（需 glibc 2.28+），或改用 EL8/EL9 aarch64 官方 YUM 源；详见 01-standalone/README.md"
+        fi
         MYSQL_SERIES="8.4 LTS"
         log "添加 MySQL 8.4 LTS 官方 APT 源（${MYSQL_APT_BASE}/ ${CODENAME} mysql-8.4-lts）..."
         export DEBIAN_FRONTEND=noninteractive
@@ -121,9 +131,26 @@ case "${OS_ID}" in
     esac
     ;;
   *)
-    die "不支持的操作系统：${OS_ID}（支持 CentOS/RHEL/Rocky/Alma 7-9 与 Ubuntu 20.04/22.04/24.04）"
+    die "不支持的操作系统：${OS_ID}（支持 CentOS/RHEL/Rocky/Alma/OL 7-9、Kylin V10 与 Ubuntu 20.04/22.04/24.04 x86_64）"
     ;;
 esac
+
+# 安装社区源 RPM 并安装服务端（yum 分支；kylin/centos 共用逻辑）
+if [ "${PKG_MGR}" = "yum" ]; then
+  if [ "${EL_VER}" = "7" ]; then
+    log "安装 mysql80 社区源 RPM：${REPO_RPM}"
+  else
+    log "安装 mysql84 社区源 RPM：${REPO_RPM}"
+  fi
+  yum install -y "${REPO_RPM}" || die "社区源 RPM 安装失败，请检查外网连通性"
+  if [ "${EL_VER}" = "8" ]; then
+    # EL8 的 AppStream 仓库自带 mysql 模块，会屏蔽社区版 mysql-community-server，必须先禁用
+    log "EL8：禁用 AppStream 内置 mysql 模块"
+    yum module disable -y mysql || warn "禁用 mysql 模块失败（若系统无该模块可忽略）"
+  fi
+  log "安装 mysql-community-server（MySQL ${MYSQL_SERIES}）"
+  yum install -y mysql-community-server || die "mysql-community-server 安装失败"
+fi
 
 # ------------------------- 安装生产配置 my.cnf -------------------------
 # CentOS/RHEL：MySQL 默认读取 /etc/my.cnf；

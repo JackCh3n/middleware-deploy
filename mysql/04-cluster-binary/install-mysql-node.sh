@@ -5,7 +5,11 @@
 #       Ubuntu 20.04/22.04/24.04
 # 官方下载页：https://dev.mysql.com/downloads/mysql/ ；官方源页面：
 #   YUM https://dev.mysql.com/downloads/repo/yum/ ；APT https://dev.mysql.com/downloads/repo/apt/
-#   官方提供 x86_64 / ARM64（aarch64）平台包/仓库，脚本由系统包管理器按本机架构选择
+# 官方 Linux Generic 8.4.13 包（glibc 2.28+）：
+#   x86_64 https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13-linux-glibc2.28-x86_64.tar.xz
+#   aarch64 https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13-linux-glibc2.28-aarch64.tar.xz
+# 说明：官方 YUM 源提供 x86_64 与 aarch64 仓库（EL8/EL9/Kylin 默认 el8 均可用）；官方 Ubuntu APT
+#   仓库当前仅提供 amd64 包（binary-arm64 不存在），Ubuntu ARM64 请使用上面的 aarch64 通用包手动部署。
 #
 # 用法（三台机器分别执行，MYSQL_CLUSTER_NODES 三台保持一致）：
 #   sudo MYSQL_CLUSTER_NODES="mysql1=IP1,mysql2=IP2,mysql3=IP3" \
@@ -185,6 +189,9 @@ case "${OS_ID}" in
     PKG_MGR="apt"; SVC_NAME="mysql"
     if [ -z "${OS_CODENAME}" ] && command -v lsb_release >/dev/null 2>&1; then OS_CODENAME="$(lsb_release -cs)"; fi
     case "${OS_CODENAME}" in focal|jammy|noble) ;; *) die "仅支持 Ubuntu 20.04/22.04/24.04，当前：${OS_CODENAME:-未知}" ;; esac
+    if [ "${OS_CODENAME}" != "focal" ] && { [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; }; then
+      die "MySQL 官方 APT 仓库当前未提供 mysql-8.4-lts arm64 包（binary-arm64 不存在）；Ubuntu ARM64 请使用官方通用包 mysql-8.4.13-linux-glibc2.28-aarch64.tar.xz 手动部署（需 glibc 2.28+），或改用 EL8/EL9 aarch64 官方 YUM 源；详见 04-cluster-binary/README.md"
+    fi
     ;;
   *) die "不支持的操作系统：${OS_ID:-未知}（仅支持 EL 7/8/9、Kylin V10、Ubuntu 20.04/22.04/24.04）" ;;
 esac
