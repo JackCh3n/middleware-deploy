@@ -1,0 +1,39 @@
+# =============================================================================
+# Kibana 9.6.0 裸机单机 systemd 服务单元模板（由 install-kibana.sh 安装）
+# 安装路径：/etc/systemd/system/kibana.service
+#
+# 说明：
+#   - Kibana 不建议以 root 运行，本单元使用无登录系统用户 kibana；
+#   - 官方 tarball 自带 Node.js（/opt/kibana/node），无需系统 Node/Java；
+#   - 配置目录通过 Environment=KBN_PATH_CONF=/etc/kibana 指定；
+#   - 数据目录由 KIBANA_DATA_DIR 决定（默认 /var/lib/kibana，写入 /etc/kibana/kibana.yml 的 path.data）；
+#   - 日志默认输出到 stdout，由 systemd journal 收集（journalctl -u kibana）；
+#   - 限制与重启策略：LimitNOFILE=65535、LimitNPROC=4096、
+#     TimeoutStartSec=120、Restart=on-failure、RestartSec=10。
+# =============================================================================
+
+[Unit]
+Description=Kibana 9.6.0 (middleware-deploy standalone)
+Documentation=https://www.elastic.co/guide/en/kibana/9.6/index.html
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kibana
+Group=kibana
+Environment=KBN_PATH_CONF=/etc/kibana
+Environment=HOME=__KIBANA_DATA_DIR__
+ExecStart=/opt/kibana/bin/kibana
+WorkingDirectory=/opt/kibana
+LimitNOFILE=65535
+LimitNPROC=4096
+TimeoutStartSec=120
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=10
+# Kibana 停止时主进程可能以 SIGTERM/143 退出，视为正常停止
+SuccessExitStatus=143
+
+[Install]
+WantedBy=multi-user.target

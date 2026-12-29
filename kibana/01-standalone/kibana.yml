@@ -1,0 +1,21 @@
+# =============================================================================
+# Kibana 9.6.0 裸机单机配置模板（install-kibana.sh 替换占位符后生成）
+# 生成位置：/etc/kibana/kibana.yml（root:kibana 0640）
+#
+# 说明：
+#   - 内网演练默认对接关闭 security 的 Elasticsearch 9.6.0，未配置 ES 认证；
+#     仅适用于隔离内网/测试环境，生产必须开启 ES security/TLS/强口令并按下方说明配置认证。
+#   - elasticsearch.hosts 及可选的 elasticsearch.username/password、
+#     elasticsearch.ssl.certificateAuthorities、xpack.*.encryptionKey 由安装脚本按环境变量追加。
+#   - 日志默认输出到 stdout（由 systemd journal 收集：journalctl -u kibana）。
+# =============================================================================
+
+server.port: __SERVER_PORT__
+server.host: "__SERVER_HOST__"
+server.name: "__SERVER_NAME__"
+
+# Kibana 持久化数据目录（不在 ES 中的数据/缓存）；必须由 kibana 用户可写
+path.data: __DATA_DIR__
+
+# 关闭遥测（离线环境友好；9.x 使用 telemetry.optIn）
+telemetry.optIn: false
