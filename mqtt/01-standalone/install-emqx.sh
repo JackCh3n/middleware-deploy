@@ -7,6 +7,8 @@
 #   assets.emqx.com/scripts/install-emqx-deb.sh / install-emqx-rpm.sh 配置的源
 #   完全一致）；旧的 repos.emqx.io/emqx-ce 源已停止更新、不含 5.x 新版本，
 #   因此本脚本统一使用官方现行源 https://packagecloud.io/emqx/emqx。
+#   官方下载页（amd64/arm64 的 RPM/DEB 包）：https://www.emqx.com/en/downloads/broker/5.8.9
+#   GitHub Release：https://github.com/emqx/emqx/releases/tag/v5.8.9
 #
 # 用法：
 #   sudo bash install-emqx.sh

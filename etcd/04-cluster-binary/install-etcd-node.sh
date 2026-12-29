@@ -335,6 +335,7 @@ if [ -z "${TARBALL}" ]; then
   if [ "${DOWNLOAD_OK}" -ne 1 ]; then
     rm -f "${TARBALL}.part"
     error "下载失败：${DOWNLOAD_URL}
+       官方下载页：https://github.com/etcd-io/etcd/releases/tag/v3.7.5
        离线安装请手动下载 ${TARBALL_NAME}，放到 ${SRC_ROOT}/ 或脚本同目录 ${SCRIPT_DIR}/ 后重新执行；
        也可通过 ETCD_TARBALL=/path/to/${TARBALL_NAME} 显式指定，或设置 ETCD_DOWNLOAD_URL 指向内网镜像。"
   fi

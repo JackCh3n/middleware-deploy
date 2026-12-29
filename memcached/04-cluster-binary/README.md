@@ -58,7 +58,7 @@
 5. 准备 nutcracker（twemproxy）二进制（三选一）：
    - **预编译**：`NUTCRACKER_BIN=/path/to/nutcracker`，或直接把可执行 `nutcracker` 放到脚本同目录；
    - **本地源码包**：`TWEMPROXY_TARBALL=/path/to/twemproxy.tar.gz`（也自动查找脚本同目录 `twemproxy.tar.gz`），需要 `gcc`、`make`、`autoconf`、`automake`、`libtool`；
-   - **在线下载**：无本地包时从 `https://codeload.github.com/twitter/twemproxy/tar.gz/refs/heads/master` 下载源码编译（可用 `TWEMPROXY_VER` 或 `TWEMPROXY_URL` 覆盖）。
+   - **在线下载**：无本地包时从 `https://codeload.github.com/twitter/twemproxy/tar.gz/refs/heads/master` 下载源码编译（可用 `TWEMPROXY_VER` 或 `TWEMPROXY_URL` 覆盖）；项目/发布页：`https://github.com/twitter/twemproxy`；twemproxy 源码与 CPU 架构无关，x86_64 与 ARM64 均使用同一份源码编译，预编译二进制须匹配目标架构。
 6. 内存与连接数：默认每节点 `MC_MEM_MB=512`、`MC_MAX_CONN=8192`、`MC_THREADS=4`，按机器内存与业务连接池调整（建议内存不超过物理内存 60%~70%）。
 
 ## 4. 三台部署

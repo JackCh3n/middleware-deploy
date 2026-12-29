@@ -61,7 +61,7 @@
    - EL8/EL9、Ubuntu 22.04/24.04：安装 MySQL 8.4 LTS 官方源（与 `01-standalone` 一致）；
    - EL7、Ubuntu 20.04：自动回退 MySQL 8.0 兼容分支（已 EOL，仅存量系统过渡）；
    - 银河麒麟 V10：默认使用 MySQL 8.4 的 `el/8` 源（可用 `MYSQL_EL_REPO_MAJOR=7|8|9` 覆盖），如环境不兼容请在离线镜像/手工安装 MySQL 后重跑脚本；
-7. 离线环境：可提前在本地配置 MySQL yum/apt 镜像源，或先安装好 MySQL 服务端再执行脚本（已安装服务端时脚本跳过软件源配置）。
+7. 离线环境：可提前在本地配置 MySQL yum/apt 镜像源，或先安装好 MySQL 服务端再执行脚本（已安装服务端时脚本跳过软件源配置）。官方下载页：`https://dev.mysql.com/downloads/mysql/`；官方仓库页：`https://dev.mysql.com/downloads/repo/yum/`（YUM）、`https://dev.mysql.com/downloads/repo/apt/`（APT）；官方提供 x86_64 与 ARM64（aarch64）平台包/仓库，离线请按目标系统架构准备本地镜像或安装包。
 
 ## 4. 三台部署与建立复制
 

@@ -22,6 +22,7 @@
 #   通过 KIBANA_ES_HOSTS="http://es1:9200,http://es2:9200" 指定。
 #
 # 离线安装（无外网环境）：
+#   官方下载页：https://www.elastic.co/downloads/kibana（选择 Linux x86_64 / aarch64）
 #   将 kibana-9.6.0-linux-x86_64.tar.gz 或 kibana-9.6.0-linux-aarch64.tar.gz 放到本脚本同目录
 #   或 /usr/local/src/ 后执行，脚本优先使用本地包并跳过下载；也可用
 #   KIBANA_TARBALL=/path/kibana-9.6.0-linux-x86_64.tar.gz 显式指定。
@@ -418,6 +419,7 @@ if [ -z "${TARBALL}" ]; then
   TARBALL="${SRC_ROOT}/${TARBALL_NAME}"
   if ! download_file "${DOWNLOAD_URL}" "${TARBALL}"; then
     error "Kibana 安装包下载失败：${DOWNLOAD_URL}
+       官方下载页：https://www.elastic.co/downloads/kibana（选择 Linux ${KIBANA_ARCH} 包）
        离线安装请手动下载 ${TARBALL_NAME}，放到 ${SRC_ROOT}/ 或脚本同目录 ${SCRIPT_DIR}/ 后重新执行；
        也可通过 KIBANA_TARBALL=/path/to/${TARBALL_NAME}（或 KIBANA_TGZ）显式指定，
        或设置 KIBANA_DOWNLOAD_URL 指向内网镜像。"

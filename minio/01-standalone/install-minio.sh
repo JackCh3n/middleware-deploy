@@ -3,6 +3,9 @@
 # MinIO 裸机单机一键安装脚本（CentOS 7/8/9 + Ubuntu 20.04/22.04 双分支）
 #
 # 分发现状（2026-12 核实）：
+#   官方归档发布页：https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z
+#   历史下载页：https://min.io/download （归档前二进制按架构提供 linux-amd64 / linux-arm64，
+#   当前 dl.min.io 返回 410；本脚本按 uname -m 自动识别 amd64/arm64，源码同样兼容两架构）
 #   1. MinIO 官方社区版已改为 Source-Only 分发：dl.min.io 返回 410 Gone，
 #      官方不再提供社区版预编译二进制与 Docker 镜像；
 #      GitHub minio/minio 已归档（public archive），最后版本为

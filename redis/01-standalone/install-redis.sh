@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Redis 裸机源码编译安装脚本（CentOS 7/8/9 + Ubuntu 20.04/22.04 双分支兼容）
+# 架构：x86_64 / aarch64 均使用同一份官方源码包编译；ARM64 自动使用 MALLOC=libc 规避 jemalloc 64KB 页问题
+# 官方下载页：https://redis.io/downloads/ （源码包直链见 PKG_URL）
 # 流程：装依赖 → 下载源码 → 仅编译安装核心（src/Makefile，不编译随包模块）
 #       → 创建运行用户 → 部署配置与 systemd 服务 → 启动并验证（redis-cli ping）
 # 用法：root 用户执行  bash install-redis.sh
@@ -72,7 +74,7 @@ if [ -f "${TARBALL}" ]; then
     info "源码包已存在，跳过下载：${TARBALL}"
 else
     info "下载 Redis 源码：${PKG_URL}"
-    wget -O "${TARBALL}" "${PKG_URL}" || error "下载失败，请检查网络或手动下载到 ${TARBALL}"
+    wget -O "${TARBALL}" "${PKG_URL}" || error "下载失败，请检查网络或手动下载到 ${TARBALL}；官方下载页：https://redis.io/downloads/"
 fi
 
 # ---------- 3. 解压并编译安装 ----------
@@ -81,7 +83,19 @@ rm -rf "${BUILD_DIR}"
 tar -zxf "${TARBALL}" -C "${SRC_ROOT}"
 cd "${BUILD_DIR}"
 info "开始编译核心（make -C src -j$(nproc)，不编译随包模块，可能需要数分钟）..."
-make -C src -j"$(nproc)"
+# ARM64 平台（如麒麟 V10 64KB 页）使用 libc 分配器，避免 Redis 自带 jemalloc 启动失败
+MAKE_MALLOC_OPT=""
+case "$(uname -m)" in
+    aarch64|arm64)
+        MAKE_MALLOC_OPT="MALLOC=libc"
+        info "检测到 ARM64 架构：源码编译使用 MALLOC=libc 规避 jemalloc 64KB 页问题"
+        ;;
+esac
+if [ -n "${MAKE_MALLOC_OPT}" ]; then
+    make -C src -j"$(nproc)" "${MAKE_MALLOC_OPT}"
+else
+    make -C src -j"$(nproc)"
+fi
 info "安装到 ${INSTALL_DIR} ..."
 make -C src install PREFIX="${INSTALL_DIR}"
 

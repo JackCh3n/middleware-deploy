@@ -10,6 +10,12 @@
 > - Docker 形态用固定 tag 源码构建 `Dockerfile`（同时编译 `mc`）生成 `minio/minio:RELEASE.2025-10-15T17-29-55Z`；
 > - 裸机形态支持本地预置二进制 / 固定 tag 源码编译（Go 1.24.8）/ 官方归档 URL 三种来源，离线环境优先本地预置。
 > - 社区版已归档、不再接收安全更新，生产请评估 AGPLv3 义务与安全风险，并隔离内网、修改默认口令。
+>
+> 官方归档发布页：`https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z`（历史下载页：`https://min.io/download`）。归档前官方预编译二进制路径（现已返回 410，仅作内网镜像/打包参考），x86_64 与 ARM64 分别对应：
+> - x86_64：`https://dl.min.io/server/minio/release/linux-amd64/archive/minio.RELEASE.2025-10-15T17-29-55Z`
+> - ARM64：`https://dl.min.io/server/minio/release/linux-arm64/archive/minio.RELEASE.2025-10-15T17-29-55Z`
+>
+> 因已改为 Source-Only，推荐使用固定源码 tag 编译（`GOARCH=amd64` 或 `arm64`）或准备与目标架构匹配的本地二进制。
 
 ## 1. 目录结构
 

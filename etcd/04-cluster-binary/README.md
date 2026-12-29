@@ -51,7 +51,12 @@
    ```bash
    ETCD_CLUSTER_NODES="etcd1=192.168.10.11,etcd2=192.168.10.12,etcd3=192.168.10.13"
    ```
-5. 离线环境：按架构准备 `etcd-v3.7.5-linux-amd64.tar.gz`（x86_64）或 `etcd-v3.7.5-linux-arm64.tar.gz`（ARM64/麒麟 V10），放到 `/usr/local/src/` 或本目录（也可用 `ETCD_TARBALL=/path/...`）；脚本按 `uname -m` 自动选择架构，优先使用本地包，不访问网络。
+5. 离线环境：按架构准备 `etcd-v3.7.5-linux-amd64.tar.gz`（x86_64）或 `etcd-v3.7.5-linux-arm64.tar.gz`（ARM64/麒麟 V10），放到 `/usr/local/src/` 或本目录（也可用 `ETCD_TARBALL=/path/...`）；脚本按 `uname -m` 自动选择架构，优先使用本地包，不访问网络。官方下载页：`https://github.com/etcd-io/etcd/releases/tag/v3.7.5`。
+
+| 架构 | 官方包地址 | SHA256（3.7.5） |
+| --- | --- | --- |
+| x86_64（amd64） | `https://github.com/etcd-io/etcd/releases/download/v3.7.5/etcd-v3.7.5-linux-amd64.tar.gz` | `c94423a71b2fd7ce4f291968ae7d7bc76194ee16b99d2d8a83001f25f64712b4` |
+| ARM64（arm64） | `https://github.com/etcd-io/etcd/releases/download/v3.7.5/etcd-v3.7.5-linux-arm64.tar.gz` | `f213bf7cad661ff125d07dae8f9453425861a214e27946eab7d71babba20b9db` |
 
 ## 4. 三台部署
 

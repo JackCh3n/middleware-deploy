@@ -6,6 +6,9 @@
 #     仅用于存量系统过渡；详细原因见 README 顶部「版本基线」说明）
 # 流程：安装 MySQL 服务端 -> 备份并安装本目录 my.cnf -> 启动并设开机自启
 #       -> CentOS 提取临时密码并尝试自动改密 -> mysqladmin ping 验证
+# 官方下载页：https://dev.mysql.com/downloads/mysql/ ；官方源页面：
+#   YUM https://dev.mysql.com/downloads/repo/yum/ ；APT https://dev.mysql.com/downloads/repo/apt/
+#   官方提供 x86_64 / ARM64（aarch64）平台包/仓库，脚本由系统包管理器按本机架构选择
 # 用法：将本脚本与 my.cnf 放在同一目录，以 root 执行：bash install-mysql.sh
 # =============================================================================
 set -euo pipefail

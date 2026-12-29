@@ -23,6 +23,8 @@
 
 https://www.oracle.com/database/technologies/oracle19c-linux-downloads.html
 
+> **架构说明**：Oracle Database 19c Linux 官方下载页仅提供 **x86_64** 安装包（`LINUX.X64_193000_db_home.zip`），没有 ARM64（aarch64）版本，因此本方案仅支持 x86_64；如需 ARM64，请以 Oracle 官方支持矩阵为准选择支持 ARM64 的数据库版本/镜像。
+
 下载后放到主机的 `/tmp/LINUX.X64_193000_db_home.zip`（与脚本 `ZIP_FILE` 变量一致）。
 
 ## 三、执行步骤

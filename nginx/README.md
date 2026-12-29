@@ -38,6 +38,8 @@ nginx/
 
 **部署步骤**（root 执行）：
 
+官方下载页：`https://nginx.org/en/download.html`；本方案使用源码包 `https://nginx.org/download/nginx-1.30.9.tar.gz`（源码与 CPU 架构无关，x86_64 与 ARM64/aarch64 均用同一份源码编译）。
+
 ```bash
 # 上传 01-standalone 下 3 个文件到目标机同一目录后：
 chmod +x install-nginx.sh

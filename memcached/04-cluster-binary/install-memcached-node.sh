@@ -255,7 +255,7 @@ try_build_nutcracker() {
   elif [ -f "${SCRIPT_DIR}/twemproxy.tar.gz" ]; then
     cp "${SCRIPT_DIR}/twemproxy.tar.gz" "${tarball}"
   else
-    curl -fSL --retry 2 --connect-timeout 15 -o "${tarball}" "${TWEMPROXY_URL}" || { rm -rf "${tmpdir}"; die "twemproxy 源码下载失败（离线请提供 TWEMPROXY_TARBALL 或 NUTCRACKER_BIN）"; }
+    curl -fSL --retry 2 --connect-timeout 15 -o "${tarball}" "${TWEMPROXY_URL}" || { rm -rf "${tmpdir}"; die "twemproxy 源码下载失败（官方项目页：https://github.com/twitter/twemproxy ；离线请提供 TWEMPROXY_TARBALL 或 NUTCRACKER_BIN）"; }
   fi
   tar -tzf "${tarball}" >/dev/null 2>&1 || { rm -rf "${tmpdir}"; die "twemproxy 源码包损坏：${tarball}"; }
   mkdir -p "${tmpdir}/src"

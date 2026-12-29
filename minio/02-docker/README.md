@@ -4,7 +4,7 @@
 
 ## 1. 镜像来源（重要）
 
-截至 2026-12-24 核实：MinIO 社区版已改为 **Source-Only 分发**，`dl.min.io` 返回 `410 Gone`，官方不再提供社区版预编译二进制/Docker 镜像；GitHub `minio/minio` 已归档（最后 tag `RELEASE.2025-10-15T17-29-55Z`，commit `9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a`）。
+截至 2026-12-24 核实：MinIO 社区版已改为 **Source-Only 分发**，`dl.min.io` 返回 `410 Gone`，官方不再提供社区版预编译二进制/Docker 镜像；GitHub `minio/minio` 已归档（最后 tag `RELEASE.2025-10-15T17-29-55Z`，commit `9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a`）。官方归档发布页：`https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z`（历史下载页：`https://min.io/download`）；源码与 CPU 架构无关，可使用 `docker buildx build --platform linux/amd64` 或 `linux/arm64` 构建对应架构镜像。
 
 因此本目录的 `docker-compose.yml` 使用固定镜像 tag `minio/minio:RELEASE.2025-10-15T17-29-55Z`，镜像由同目录 `Dockerfile` **从固定源码 tag 构建**（同时编译 `mc` 客户端，运行时自带 `curl` 用于 healthcheck）：
 

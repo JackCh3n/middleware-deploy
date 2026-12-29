@@ -62,6 +62,13 @@ sudo bash 01-standalone/install-etcd.sh
 `etcd-v3.7.5-linux-arm64.tar.gz`（ARM64/麒麟 V10）放到 `/usr/local/src/` 或脚本同目录（或
 `ETCD_TARBALL=/path/xxx.tar.gz`），再执行脚本即可跳过下载。
 
+> **官方下载页**：`https://github.com/etcd-io/etcd/releases/tag/v3.7.5`（同时提供 x86_64/ARM64 等架构包）
+>
+> | 架构 | 官方包地址 | SHA256（3.7.5） |
+> | --- | --- | --- |
+> | x86_64（amd64） | `https://github.com/etcd-io/etcd/releases/download/v3.7.5/etcd-v3.7.5-linux-amd64.tar.gz` | `c94423a71b2fd7ce4f291968ae7d7bc76194ee16b99d2d8a83001f25f64712b4` |
+> | ARM64（arm64） | `https://github.com/etcd-io/etcd/releases/download/v3.7.5/etcd-v3.7.5-linux-arm64.tar.gz` | `f213bf7cad661ff125d07dae8f9453425861a214e27946eab7d71babba20b9db` |
+
 常用环境变量：`ETCD_VER=3.7.5`、`ETCD_ARCH=amd64|arm64`、`ETCD_ADVERTISE_IP=127.0.0.1`、
 `ETCD_DOWNLOAD_URL=...`、`ETCD_SHA256=...`、`ETCD_SKIP_CHECKSUM=1`、`WAIT_TIMEOUT=60`。
 

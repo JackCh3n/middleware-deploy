@@ -284,7 +284,8 @@ case "${ACTION}" in
        sudo cp -a /opt/kibana /opt/kibana.bak-$(date +%Y%m%d%H%M%S)
        sudo cp -a /etc/kibana /etc/kibana.bak-$(date +%Y%m%d%H%M%S)
   2. 准备目标版本官方 tarball：kibana-${ver}-linux-${arch}.tar.gz
-     （https://artifacts.elastic.co/downloads/kibana/kibana-${ver}-linux-${arch}.tar.gz），
+     官方下载页：https://www.elastic.co/downloads/kibana（选择 Linux ${arch}）
+     直接下载地址：https://artifacts.elastic.co/downloads/kibana/kibana-${ver}-linux-${arch}.tar.gz；
      放到 /usr/local/src/ 或本目录，或用 KIBANA_TARBALL=/path/... 指定；
      非 9.6.0 未内置 SHA512，请设置 KIBANA_SHA512=<128位hex> 或 KIBANA_SKIP_CHECKSUM=1（仍做 tar 完整性检查）；
   3. 确认 Elasticsearch 健康且版本与目标 Kibana 兼容（建议先升级 ES；Kibana 版本不应高于 ES）；

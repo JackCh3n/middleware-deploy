@@ -2,6 +2,8 @@
 
 本目录提供 Memcached 在 Linux（CentOS 7/8/9、Ubuntu 20.04/22.04）上的四种落地形态：裸机单机、Docker 单机、Docker twemproxy + 3 节点「集群」、裸机二进制 3 节点分片集群（每台 memcached + nutcracker）。所有 bash 脚本均为严格模式（`set -euo pipefail`）下的完整可执行脚本；Docker 部署统一使用 Compose V2 语法、固定镜像 tag（`memcached:1.6.47-alpine`）、`restart: unless-stopped`、固定 container_name 与自定义 bridge 网络，并尽量配置 healthcheck。
 
+> **官方下载页与架构**：`https://memcached.org/downloads`（源码包与发行版包）。Linux 发行版包管理器按本机架构提供 x86_64/aarch64 包，或使用源码包在 x86_64/ARM64 上直接编译。
+
 ## 1. 特性与边界
 
 Memcached 是高性能**纯内存** KV 缓存：数据全部驻留内存、读写微秒级、单机可承载 10 万+ QPS。使用前必须认清它的边界：

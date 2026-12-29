@@ -8,6 +8,9 @@
 #        bash install-minio-node.sh
 #
 # 说明：
+#   - 官方归档发布页：https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z
+#     （历史下载页：https://min.io/download ；归档前二进制按架构提供 linux-amd64 / linux-arm64，
+#     当前 dl.min.io 返回 410；脚本按 uname -m 自动识别 amd64/arm64，源码同样兼容两架构）；
 #   - MinIO 社区版已 source-only 分发；脚本优先使用本地预置二进制
 #     （MINIO_BIN 或 /usr/local/src/minio、脚本同目录 minio、/root/minio），
 #     其次尝试固定 tag 源码构建，最后才尝试下载；

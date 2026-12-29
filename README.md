@@ -156,6 +156,7 @@ cd kibana && ./manage.sh docker deploy           # Docker Kibana 9.6（先启动
 3. **容器规范**：Compose V2 写法（`docker compose`），固定镜像版本 tag，`restart: unless-stopped`，自定义 bridge 网络，固定 container_name，关键服务带 healthcheck。
 4. **防火墙原则**：只放行规划端口与来源网段（见 `docs/port-plan.md`）；Memcached/Redis 等无鉴权或弱鉴权服务严禁暴露公网；Kafka 默认 PLAINTEXT 无认证、EMQX 默认未启用客户端认证/ACL/TLS、ES/Kibana 默认关闭安全（`xpack.security.enabled: false`）仅用于内网/演练，生产必须启用 SASL/TLS/ACL、EMQX 认证/ACL/TLS 与 ES security/TLS/强口令并限制来源；MySQL 只能通过内网/白名单访问 3306 且必须修改 root/repl 默认密码。
 5. **换行符**：脚本均为 LF。若曾在 Windows 上编辑过，执行前先 `sed -i 's/\r$//' 文件名` 或用 `dos2unix` 处理。
+6. **下载信息规范**：文档/脚本提供直接下载地址时，必须同时给出对应的官方下载页/发布页；上游提供 Linux ARM64（aarch64）包时，必须同时列出 x86_64 与 ARM64 两套包及校验值/架构说明；源码包架构无关的（如 Redis/Nginx/MinIO 源码）需明确说明 x86_64/ARM64 通用；上游未提供 ARM64 包的（如 Oracle 19c Linux 仅提供 x86_64）需明确标注。
 
 ## 运维建议
 

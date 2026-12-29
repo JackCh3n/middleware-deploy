@@ -5,6 +5,8 @@
 # 背景：MinIO 社区版自 2025 年起改为 Source-Only 分发（dl.min.io 已 410，
 # GitHub minio/minio 已归档，最后版本 RELEASE.2025-10-15T17-29-55Z），
 # 官方社区 Docker 镜像不再提供，因此需要在本机从固定 tag 源码构建镜像。
+# 官方归档发布页：https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z
+# （历史下载页：https://min.io/download ；源码兼容 linux/amd64 与 linux/arm64）
 #
 # 用法（需要 Docker 与网络；非 root 需当前用户有 docker 权限）：
 #   bash build-image.sh

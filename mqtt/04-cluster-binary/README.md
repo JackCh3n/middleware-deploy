@@ -55,8 +55,11 @@
    EMQX_CLUSTER_NODES="emqx1=192.168.10.51,emqx2=192.168.10.52,emqx3=192.168.10.53"
    ```
 5. **修改默认口令与 Cookie**：`EMQX_DASHBOARD_PASS` 至少 8 位且只含字母/数字/`._@%+=:,/-`；`EMQX_NODE_COOKIE` 至少 16 位且只含字母/数字/`._-`，三台一致；默认 `ChangeMe_123` / `ChangeMe_EMQX_Cookie_2026` 仅占位，生产必须替换；
-6. 离线环境：准备 EMQX 5.8.9 的 RPM/DEB 安装包，通过 `EMQX_PACKAGE=/path/to/emqx-5.8.9.x86_64.rpm`（或 `.deb`）安装；不设置 `EMQX_PACKAGE` 时脚本会自动配置官方 packagecloud 源在线安装；
-7. 银河麒麟 V10 默认使用 `el/8` 仓库（`EMQX_EL_REPO_MAJOR=8`），如环境不兼容可通过 `EMQX_EL_REPO_MAJOR=7|8|9` 调整或使用离线 RPM。
+6. 离线环境：准备 EMQX 5.8.9 的 RPM/DEB 安装包，通过 `EMQX_PACKAGE=/path/to/emqx-5.8.9-el8-amd64.rpm`（或 `.deb`/arm64 包）安装；不设置 `EMQX_PACKAGE` 时脚本会自动配置官方 packagecloud 源在线安装。官方下载页：`https://www.emqx.com/en/downloads/broker/5.8.9`（GitHub Release：`https://github.com/emqx/emqx/releases/tag/v5.8.9`），官方提供 **amd64（x86_64）与 arm64** 架构包：
+   - RHEL/CentOS/Kylin（el7/el8/el9）：`emqx-5.8.9-el8-amd64.rpm` / `emqx-5.8.9-el8-arm64.rpm`（按系统替换 `el7`/`el9`）；
+   - Ubuntu 20.04/22.04/24.04、Debian 11/12/13：`emqx-5.8.9-ubuntu22.04-amd64.deb` / `emqx-5.8.9-ubuntu22.04-arm64.deb`（按系统替换代号）；
+   - 离线包需与本机 CPU 架构（amd64 / arm64）匹配；
+7. 银河麒麟 V10 默认使用 `el/8` 仓库（`EMQX_EL_REPO_MAJOR=8`），如环境不兼容可通过 `EMQX_EL_REPO_MAJOR=7|8|9` 调整或使用离线 RPM（ARM64 Kylin 请使用 arm64 RPM）。
 
 ## 4. 三台部署
 
@@ -80,10 +83,10 @@ sudo EMQX_CLUSTER_NODES="..." EMQX_NODE_NAME=emqx1 \
      bash install-emqx-node.sh
 ```
 
-离线安装示例：
+离线安装示例（ARM64 机器请改为 `...-arm64.rpm` / `...-arm64.deb`）：
 
 ```bash
-sudo EMQX_CLUSTER_NODES="..." EMQX_PACKAGE=/root/emqx-5.8.9-x86_64.rpm \
+sudo EMQX_CLUSTER_NODES="..." EMQX_PACKAGE=/root/emqx-5.8.9-el8-amd64.rpm \
      EMQX_DASHBOARD_PASS="..." EMQX_NODE_COOKIE="..." \
      bash install-emqx-node.sh
 ```
@@ -127,7 +130,7 @@ sudo ./manage.sh cluster-binary verify
 | `EMQX_SKIP_IP_CHECK` | `0` | 设为 `1` 跳过"节点 IP 属于本机"校验 |
 | `EMQX_CLUSTER_NAME` | `emqxcl` | 集群名，三台一致 |
 | `EMQX_VER` | `5.8.9` | 目标 EMQX 版本 |
-| `EMQX_PACKAGE` | 空 | 指定本地 RPM/DEB 安装包（离线安装优先） |
+| `EMQX_PACKAGE` | 空 | 指定本地 RPM/DEB 安装包（离线安装优先；需匹配本机架构 amd64/arm64） |
 | `EMQX_DASHBOARD_USER` | `admin` | Dashboard 管理员账号（仅支持字母/数字/下划线） |
 | `EMQX_DASHBOARD_PASS`（别名 `EMQX_DASHBOARD_PASSWORD`） | 已有 secret 值，否则 `ChangeMe_123` | Dashboard 密码，8-64 位且包含字母、数字、特殊字符中至少两类；三台一致，生产必须修改 |
 | `EMQX_NODE_COOKIE` | 已有 secret 值，否则 `ChangeMe_EMQX_Cookie_2026` | Erlang 节点 Cookie，至少 16 位；三台一致，生产必须改为强随机值 |

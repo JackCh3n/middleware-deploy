@@ -3,6 +3,9 @@
 # MySQL 8.4 LTS 裸机二进制一主二从 GTID 集群 —— 单节点安装脚本
 # 兼容：CentOS/RHEL/Rocky/Alma/OL 7/8/9、银河麒麟 V10（yum，默认 el/8 源）、
 #       Ubuntu 20.04/22.04/24.04
+# 官方下载页：https://dev.mysql.com/downloads/mysql/ ；官方源页面：
+#   YUM https://dev.mysql.com/downloads/repo/yum/ ；APT https://dev.mysql.com/downloads/repo/apt/
+#   官方提供 x86_64 / ARM64（aarch64）平台包/仓库，脚本由系统包管理器按本机架构选择
 #
 # 用法（三台机器分别执行，MYSQL_CLUSTER_NODES 三台保持一致）：
 #   sudo MYSQL_CLUSTER_NODES="mysql1=IP1,mysql2=IP2,mysql3=IP3" \

@@ -12,6 +12,8 @@
 
 更换版本：修改 `REDIS_VER` 或 `image` tag 后重新执行对应脚本即可（8.x 系列内配置指令相互兼容）。
 
+> **下载页与架构说明**：官方下载页为 `https://redis.io/downloads/`，源码包直链 `https://download.redis.io/releases/redis-8.12.2.tar.gz`。Redis 官方提供的是**源码包**（与 CPU 架构无关），x86_64 与 ARM64（aarch64）均使用同一份源码编译；`01-standalone` 与 `05-cluster-binary` 在 ARM64 上会自动使用 `MALLOC=libc` 规避 jemalloc 64KB 页问题。若使用 `REDIS_BIN_DIR` 提供预编译二进制，请确保二进制与目标机器架构一致（x86_64 或 arm64）。
+
 > 编译说明：Redis 8.10+ 源码包自带 modules（RediSearch/JSON/TimeSeries/Bloom），顶层默认 `make` 会尝试编译模块并要求 Rust/LLVM/CMake。本方案仅需 Redis 核心，安装脚本已改为 `make -C src` 只编译安装核心（不启用模块）；同时 Redis 8.x 需要较新的 C 工具链（上游测试基线 GCC 10+），**CentOS 7 自带 gcc 4.8 无法编译**，请先安装并启用 SCL `devtoolset-11`（脚本会自动探测 `/opt/rh/devtoolset-11/enable`），或改用 Docker 形态。
 
 ## 2. 模式对比选型

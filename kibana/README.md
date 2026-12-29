@@ -16,7 +16,8 @@ Kibana 本身没有独立集群共识/选主机制，本目录不提供 `cluster
 ## 1. 版本与安装包/镜像事实（已核实）
 
 - 版本：**Kibana 9.6.0**（与 Elasticsearch 9.6.0 配套，版本必须匹配）
-- 官方 tarball（裸机单机）：
+- 官方下载页：`https://www.elastic.co/downloads/kibana`（选择 Linux x86_64 / aarch64）
+- 官方 tarball（裸机单机，x86_64 / aarch64 两架构均内置官方 SHA512）：
   - `kibana-9.6.0-linux-x86_64.tar.gz`
     - 地址：`https://artifacts.elastic.co/downloads/kibana/kibana-9.6.0-linux-x86_64.tar.gz`
     - 大小：`474,664,158` 字节
@@ -212,7 +213,7 @@ docker exec kibana curl -fsS http://elasticsearch:9200/_cluster/health
 
 ### 9.1 裸机单机离线
 
-有网机器下载对应架构 tarball（见第 1 节地址与 SHA512）并拷贝到目标机器 `/usr/local/src/` 或 `kibana/01-standalone/`，或显式指定路径：
+有网机器下载对应架构 tarball（官方下载页 `https://www.elastic.co/downloads/kibana`，选择 Linux x86_64 / aarch64；直链与 SHA512 见第 1 节）并拷贝到目标机器 `/usr/local/src/` 或 `kibana/01-standalone/`，或显式指定路径：
 
 ```bash
 cd kibana/01-standalone

@@ -15,6 +15,10 @@ MinIO 社区版已改为 **Source-Only 分发**（`dl.min.io` 返回 410，官�
    可用 `MINIO_BUILD_FROM_SOURCE=0` 禁用该兜底。
 3. **官方归档 URL**：`MINIO_DOWNLOAD_URL` 可覆盖为内网镜像（默认 dl.min.io 当前为 410，仅兼容入口）。
 
+官方归档发布页：`https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z`；历史下载页：`https://min.io/download`。归档前官方预编译二进制地址（现已返回 410，仅作内网镜像/打包参考），提供 x86_64 与 ARM64 两架构：
+- x86_64：`https://dl.min.io/server/minio/release/linux-amd64/archive/minio.RELEASE.2025-10-15T17-29-55Z`
+- ARM64：`https://dl.min.io/server/minio/release/linux-arm64/archive/minio.RELEASE.2025-10-15T17-29-55Z`
+
 ### 离线准备二进制示例（在联网机器交叉编译）
 
 ```bash
@@ -31,9 +35,20 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 
 # 可选 mc 客户端（tag RELEASE.2025-08-13T08-35-41Z）
 # CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags kqueue -trimpath -o mc-linux-amd64 .
+
+# ARM64（aarch64）交叉编译：同一源码 tag，将 GOARCH=amd64 改为 arm64、输出名改为
+# minio-linux-arm64 / mc-linux-arm64 即可（ldflags 不变）：
+# CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+#   go build -tags kqueue -trimpath \
+#   -ldflags "-s -w \
+#     -X github.com/minio/minio/cmd.Version=RELEASE.2025-10-15T17-29-55Z \
+#     -X github.com/minio/minio/cmd.ReleaseTag=RELEASE.2025-10-15T17-29-55Z \
+#     -X github.com/minio/minio/cmd.CommitID=b63f0dca577417d8f0f17359e7b38a3d3183acdc" \
+#   -o minio-linux-arm64 .
+# CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags kqueue -trimpath -o mc-linux-arm64 .
 ```
 
-将 `minio-linux-amd64` 与 `mc-linux-amd64` 上传到目标机 `/usr/local/src/minio`、`/usr/local/src/mc` 并 `chmod +x`，
+将对应架构的 `minio-linux-amd64` / `minio-linux-arm64` 与 `mc-linux-amd64` / `mc-linux-arm64` 上传到目标机 `/usr/local/src/minio`、`/usr/local/src/mc`（x86_64 用 amd64，ARM64 用 arm64）并 `chmod +x`，
 然后执行 `bash install-minio.sh`。
 
 ## 2. 一键安装

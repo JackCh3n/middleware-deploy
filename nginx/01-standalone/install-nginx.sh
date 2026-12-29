@@ -71,7 +71,7 @@ if [ -f "${TARBALL}" ]; then
     info "源码包已存在，跳过下载: ${SRC_DIR}/${TARBALL}"
 else
     info "下载源码包: ${DOWNLOAD_URL}"
-    wget -q "${DOWNLOAD_URL}" || error "源码包下载失败，请检查网络或 NGINX_VER"
+    wget -q "${DOWNLOAD_URL}" || error "源码包下载失败，请检查网络或 NGINX_VER；官方下载页：https://nginx.org/en/download.html"
 fi
 [ -f "${TARBALL}" ] || error "源码包不存在: ${SRC_DIR}/${TARBALL}"
 

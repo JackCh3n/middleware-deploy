@@ -23,6 +23,10 @@
 以下在 x86_64 有网机器（如 `10.24.36.108`）执行，**不需要**有 aarch64 机器：
 
 ```bash
+# 官方下载页/目录（Docker 静态二进制按架构提供 x86_64/aarch64 目录）：
+#   https://download.docker.com/linux/static/stable/aarch64/ （本指南使用 ARM64 包）
+# Compose V2 官方发布页：https://github.com/docker/compose/releases
+
 # 2.1 Docker 静态包（aarch64）—— 含 dockerd/containerd/runc/ctr 等全部组件
 curl -fsSLO https://download.docker.com/linux/static/stable/aarch64/docker-28.5.1.tgz
 

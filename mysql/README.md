@@ -7,6 +7,8 @@
 > - **EL7**：官方 `mysql84` 仓库自 8.4.11 起不再支持 EL7（EL7 仓库止步 8.4.10），`install-mysql.sh` 在 EL7 上自动走 `mysql80` 兼容源安装 8.0.46 并给出告警；建议升级系统到 EL8/EL9 后使用 8.4 LTS；
 > - **Ubuntu 20.04(focal)**：官方 APT 源未提供 `mysql-8.4-lts` 组件，脚本保留发行版 `mysql-server` 8.0 兼容分支；Ubuntu 22.04(jammy)/24.04(noble) 自动添加 `repo.mysql.com` 的 `mysql-8.4-lts` 源安装 8.4.13；
 > - **8.4 兼容提示**：默认禁用 `mysql_native_password`（本方案统一使用 `caching_sha2_password`）；`SHOW MASTER STATUS` 已移除，改用 `SHOW BINARY LOG STATUS`（`manage.sh` 已适配）；半同步复制插件统一使用 `semisync_source.so` / `semisync_replica.so`。
+>
+> **官方下载页与架构**：MySQL 8.4 Community 下载页 `https://dev.mysql.com/downloads/mysql/`；官方 YUM 仓库页 `https://dev.mysql.com/downloads/repo/yum/`、APT 仓库页 `https://dev.mysql.com/downloads/repo/apt/`。官方提供 x86_64 与 ARM64（aarch64）平台的 Linux 包/仓库，请按目标发行版与架构选择；本仓库脚本通过官方源由系统包管理器按本机架构安装，不写死 x86_64。
 
 | 形态 | 目录 | 适用场景 | 一句话验证 |
 |---|---|---|---|

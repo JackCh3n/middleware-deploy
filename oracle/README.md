@@ -17,6 +17,9 @@
 选型建议：能接受容器即用 `01-docker`；生产单机用 `02-standalone`；生产要求高可用/容灾用
 `03-dataguard`（其主备两台机器的 19c 软件安装复用 `02-standalone` 脚本）。
 
+> 官方下载页（需 Oracle 账号）：`https://www.oracle.com/database/technologies/oracle19c-linux-downloads.html`。
+> 注意：Oracle Database 19c Linux 官方仅提供 **x86_64** 安装包（`LINUX.X64_193000_db_home.zip`），无 ARM64（aarch64）版本；本目录 19c 裸机/Data Guard 方案仅支持 x86_64。
+
 ## 二、端口表
 
 | 端口 | 协议 | 用途 |

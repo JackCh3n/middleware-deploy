@@ -55,9 +55,10 @@
    MINIO_CLUSTER_NODES="minio1=192.168.10.31,minio2=192.168.10.32,minio3=192.168.10.33,minio4=192.168.10.34"
    ```
 5. 离线二进制准备（任选其一）：
-   - `MINIO_BIN=/path/to/minio` 显式指定；或放到 `/usr/local/src/minio`、脚本同目录 `minio`、`/root/minio`；
+   - `MINIO_BIN=/path/to/minio` 显式指定；或放到 `/usr/local/src/minio`、脚本同目录 `minio`、`/root/minio`；脚本按 `uname -m` 自动识别 `amd64` / `arm64`，二进制需与节点架构匹配；
    - 可选同时准备 `mc`（`MC_BIN=...` 或 `/usr/local/src/mc`、脚本同目录 `mc`），供 `verify.sh` 做 `mc admin info` 与 S3 读写；
-   - 若本机有 Go 1.24.8+ 且无本地二进制，脚本可尝试从固定 tag 源码构建（来源：`RELEASE.2025-10-15T17-29-55Z`，commit `9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a`）；
+   - 若本机有 Go 1.24.8+ 且无本地二进制，脚本可尝试从固定 tag 源码构建（来源：`RELEASE.2025-10-15T17-29-55Z`，commit `9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a`；按本机架构使用 `GOARCH=amd64` 或 `arm64`）；
+   - 官方归档发布页：`https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z`（历史下载页：`https://min.io/download`）。归档前官方下载地址（现已 410，仅作内网镜像参考）：x86_64 `https://dl.min.io/server/minio/release/linux-amd64/archive/minio.RELEASE.2025-10-15T17-29-55Z`、ARM64 `https://dl.min.io/server/minio/release/linux-arm64/archive/minio.RELEASE.2025-10-15T17-29-55Z`；
    - 离线环境建议设置 `MINIO_BUILD_FROM_SOURCE=0`，避免等待/访问网络。
 6. **修改默认口令**：默认 `minioadmin` / `ChangeMe_123` 仅占位，生产必须替换为强口令并保证四台一致。
 

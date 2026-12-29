@@ -2,6 +2,7 @@
 
 > 适用平台：Linux（CentOS 7/8/9、Ubuntu 20.04/22.04 双分支兼容）
 > 统一版本：EMQX 5.8.9（当前 5.x 开源版最新稳定版本；Docker 镜像固定 tag：`emqx/emqx:5.8.9`）
+> 官方下载页：`https://www.emqx.com/en/downloads/broker/5.8.9`（GitHub Release：`https://github.com/emqx/emqx/releases/tag/v5.8.9`）；官方提供 **amd64（x86_64）与 arm64** 两种架构的 RPM/DEB/tar.gz 包。
 
 ## 1. 选型说明
 

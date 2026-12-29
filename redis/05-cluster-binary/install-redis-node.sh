@@ -264,7 +264,7 @@ build_redis_from_source() {
     command -v curl >/dev/null 2>&1 || { rm -rf "${tmpdir}"; die "缺少 curl 且无本地源码包，请下载 redis-${REDIS_VER}.tar.gz 到 ${SRC_ROOT}/ 或脚本同目录"; }
     log_info "未发现本地源码包，下载：${REDIS_DOWNLOAD_URL}"
     curl -fSL --retry 3 --connect-timeout 15 -o "${tarball}" "${REDIS_DOWNLOAD_URL}" \
-      || { rm -rf "${tmpdir}"; die "Redis 源码包下载失败；离线请将 redis-${REDIS_VER}.tar.gz 放到 ${SRC_ROOT}/ 或脚本同目录，或设置 REDIS_BIN_DIR 提供预编译二进制"; }
+      || { rm -rf "${tmpdir}"; die "Redis 源码包下载失败（官方下载页：https://redis.io/downloads/ ）；离线请将 redis-${REDIS_VER}.tar.gz 放到 ${SRC_ROOT}/ 或脚本同目录，或设置 REDIS_BIN_DIR 提供预编译二进制"; }
   fi
   tar -tzf "${tarball}" >/dev/null 2>&1 || { rm -rf "${tmpdir}"; die "源码包完整性校验失败（tar 无法读取）：${tarball}"; }
   if [ -n "${REDIS_SHA256}" ]; then

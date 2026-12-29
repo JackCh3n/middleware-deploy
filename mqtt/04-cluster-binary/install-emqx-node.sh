@@ -12,7 +12,8 @@
 #
 # 说明：
 #   - 使用官方 packagecloud 源安装 EMQX 5.8.9（与 01-standalone 一致），
-#     也可通过 EMQX_PACKAGE=/path/emqx-5.8.9.x86_64.rpm|.deb 离线安装；
+#     也可通过 EMQX_PACKAGE=/path/emqx-5.8.9-el8-amd64.rpm|...-arm64.rpm|...amd64.deb|...arm64.deb 离线安装；
+#     官方下载页：https://www.emqx.com/en/downloads/broker/5.8.9 （同时提供 amd64 与 arm64 包，需匹配本机架构）；
 #   - 节点名采用 name@IP（如 emqx1@192.168.10.51），三节点静态 seeds 一致；
 #   - 配置写入 /etc/emqx/emqx.conf（先备份旧文件），数据目录 /var/lib/emqx 保留；
 #   - 三台都安装完成后，在任意一台执行 verify.sh 验证；

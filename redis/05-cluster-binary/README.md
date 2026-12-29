@@ -60,7 +60,7 @@
 5. 准备 Redis 二进制（三选一）：
    - **预编译二进制**：设置 `REDIS_BIN_DIR=/path/to/bin`（目录内需有可执行 `redis-server` 与 `redis-cli`），或把两个文件直接放到脚本同目录；
    - **本地源码包**：准备 `redis-8.12.2.tar.gz` 放到脚本同目录或 `/usr/local/src/`（也可 `REDIS_TARBALL=/path/...`），需要 `gcc`（8+，建议 10+）、`make`；
-   - **在线下载**：无本地包时脚本从 `https://download.redis.io/releases/redis-8.12.2.tar.gz` 下载；离线环境建议用前两种方式。
+   - **在线下载**：无本地包时脚本从 `https://download.redis.io/releases/redis-8.12.2.tar.gz` 下载（官方下载页：`https://redis.io/downloads/`）；该源码包与 CPU 架构无关，x86_64 与 ARM64 通用，ARM64 自动使用 `MALLOC=libc` 编译；离线环境建议用前两种方式（预编译二进制须匹配目标架构）。
 6. **修改默认口令**：默认 `ChangeMe_123` 仅占位，三台必须一致并替换为强口令；仅支持字母/数字/`._@%+=:,/-`（避免空格、`|&#'"`）。
 
 > CentOS 7 自带 gcc 4.8 无法编译 Redis 8.x：请先安装并启用 SCL `devtoolset-11`（`yum install -y centos-release-scl devtoolset-11-gcc devtoolset-11-make`），或改用 `REDIS_BIN_DIR` 提供预编译二进制。

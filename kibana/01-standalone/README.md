@@ -5,7 +5,8 @@
 ## 1. 版本、安装包与事实
 
 - 版本：**9.6.0**（与 `elasticsearch/01-standalone` 的 9.6.0 配套）
-- 官方 tarball：`kibana-9.6.0-linux-x86_64.tar.gz` / `kibana-9.6.0-linux-aarch64.tar.gz`
+- 官方下载页：`https://www.elastic.co/downloads/kibana`（选择 Linux x86_64 / aarch64）
+- 官方 tarball：`kibana-9.6.0-linux-x86_64.tar.gz` / `kibana-9.6.0-linux-aarch64.tar.gz`（两架构均内置官方 SHA512）
   - x86_64 下载地址：`https://artifacts.elastic.co/downloads/kibana/kibana-9.6.0-linux-x86_64.tar.gz`
     - 大小：`474,664,158` 字节
     - SHA512：`d1ebb2e869da953e57cc96ea7a0125572d393c396be750fe6dfecfecc682e6b7360dc7b3ef7b070160b1c6e440ccd630c833e228c8e0f9647174343e4ba26d34`
@@ -87,7 +88,7 @@ sudo KIBANA_ES_HOSTS="https://127.0.0.1:9200" \
 
 ## 5. 离线准备（无外网环境）
 
-脚本优先使用本地安装包，不会访问网络。把对应架构的 tarball 放到 `/usr/local/src/` 或本目录即可（也可用环境变量显式指定）：
+脚本优先使用本地安装包，不会访问网络。把对应架构的 tarball 放到 `/usr/local/src/` 或本目录即可（也可用环境变量显式指定）；官方下载页：`https://www.elastic.co/downloads/kibana`（选择 Linux x86_64 / aarch64）：
 
 | 架构/文件 | 下载地址 | 大小 | SHA512 |
 | --- | --- | --- | --- |
