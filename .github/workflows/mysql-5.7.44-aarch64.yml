@@ -1,0 +1,114 @@
+name: MySQL 5.7.44 aarch64 Binaries
+
+# 按 mysql/01-standalone/mysql-5.7.44-kylin-v10-aarch64-source-build.md 已验证流程，
+# 在 GitHub 托管 arm64 节点（公共仓库免费）的 AlmaLinux 8.10 aarch64 容器中
+# （glibc 2.28 / OpenSSL 1.1.1 / GCC 8.5）源码构建 MySQL 5.7.44 aarch64 二进制包：
+#   - push main（文档、构建脚本或本 workflow 变更）：自动构建并上传 Actions 制品
+#   - workflow_dispatch：手动构建；默认同时创建/更新 GitHub Release（tag: mysql-5.7.44-aarch64）并上传附件
+# CNB 对应流水线见 .cnb.yml 的 mysql-5-7-44-aarch64-binaries（arm64 节点自动构建并上传 commit 附件）
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "创建/更新 GitHub Release 并上传二进制附件"
+        required: true
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - "mysql/01-standalone/mysql-5.7.44-kylin-v10-aarch64-source-build.md"
+      - "scripts/build-mysql-5.7.44-aarch64.sh"
+      - ".github/workflows/mysql-5.7.44-aarch64.yml"
+
+permissions:
+  contents: write
+
+env:
+  MYSQL_VERSION: "5.7.44"
+  MYSQL_BOOST_MD5: "1a637fce4599d9bf5f1c81699f086274"
+  BUILD_IMAGE: "almalinux:8.10"
+
+jobs:
+  build:
+    name: 构建 MySQL 5.7.44 aarch64 二进制
+    # 公共仓库免费 arm64 标准 runner（4 vCPU / 16GB）；私有仓库需 Team/Enterprise 才可用 arm64 标准 runner
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 释放磁盘空间
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost 2>/dev/null || true
+          sudo apt-get clean
+          df -h /
+
+      - name: 准备 Docker 与 AlmaLinux 8.10 aarch64 构建镜像
+        run: |
+          set -euo pipefail
+          if ! command -v docker >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq docker.io
+          fi
+          sudo systemctl start docker 2>/dev/null || sudo service docker start 2>/dev/null || true
+          sudo docker info >/dev/null
+          sudo docker run --rm --platform linux/arm64 "${BUILD_IMAGE}" cat /etc/os-release | head -n 3
+
+      - name: 在 AlmaLinux 8.10 aarch64 容器中源码构建并冒烟测试
+        run: |
+          set -euo pipefail
+          sudo docker run --rm \
+            --platform linux/arm64 \
+            -v "${PWD}:/workspace" \
+            -w /workspace \
+            -e MYSQL_VERSION="${MYSQL_VERSION}" \
+            -e MYSQL_BOOST_MD5="${MYSQL_BOOST_MD5}" \
+            -e SMOKE_TEST=1 \
+            "${BUILD_IMAGE}" \
+            bash scripts/build-mysql-5.7.44-aarch64.sh
+
+      - name: 查看构建产物
+        run: |
+          set -euo pipefail
+          ls -lh dist/mysql-binaries
+          cat dist/mysql-binaries/SHA256SUMS
+
+      - name: 上传 Actions 制品
+        uses: actions/upload-artifact@v4
+        with:
+          name: mysql-5.7.44-linux-aarch64
+          path: |
+            dist/mysql-binaries/*.tar.gz
+            dist/mysql-binaries/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: 发布 GitHub Release 附件
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: mysql-5.7.44-aarch64
+          TITLE: MySQL 5.7.44（Kylin V10 aarch64 源码构建二进制）
+        run: |
+          set -euo pipefail
+          if ! command -v gh >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq gh
+          fi
+          NOTES="$(printf '%s\n' \
+            "MySQL ${MYSQL_VERSION} 的 aarch64 源码构建二进制包（面向银河麒麟 V10 aarch64 / glibc 2.28 / OpenSSL 1.1.1），由 GitHub Actions 在 ubuntu-24.04-arm 的 AlmaLinux 8.10 aarch64 容器中按 mysql/01-standalone/mysql-5.7.44-kylin-v10-aarch64-source-build.md 流程构建。" \
+            "" \
+            "- 包含：完整 make install 安装树（bin/lib/share/support-files）、my.cnf.example、BUILD-INFO.txt、COPYING、LICENSE" \
+            "- 构建后已执行初始化/启动/建库建表读写/关闭冒烟测试（SMOKE_TEST=1）" \
+            "- 校验：sha256sum -c SHA256SUMS" \
+            "- 部署：解压到 /data/mysql/5.7.44/mysql 后按文档第 8~10 节完成初始化、systemd 托管与验证" \
+            "- 注意：MySQL 5.7 已于 2023-10-31 EOL，仅建议用于存量系统兼容")"
+          ASSETS=(dist/mysql-binaries/*.tar.gz dist/mysql-binaries/SHA256SUMS)
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
+          else
+            gh release create "${TAG}" "${ASSETS[@]}" --title "${TITLE}" --notes "${NOTES}"
+          fi

@@ -34,10 +34,11 @@ middleware-deploy/
 ├── kafka/                     # Kafka 4.4.0 KRaft：裸机单机 / Docker 单机 / Docker 集群 / 裸机二进制集群
 ├── elasticsearch/             # Elasticsearch 9.6.0：裸机单机 / Docker 单机 / 3 节点集群(Docker) / 04-cluster-binary(裸机3节点)
 ├── kibana/                    # Kibana 9.6.0：裸机单机 / Docker 单机（依赖 ES 9.6.0）
-├── scripts/                   # CI 静态校验、发布制品与 MinIO 多架构二进制构建脚本
+├── scripts/                   # CI 静态校验、发布制品、MinIO 多架构与 MySQL 5.7.44 aarch64 二进制构建脚本
 ├── .github/workflows/ci.yml   # GitHub Actions：校验 / 打 tag / Release / 镜像
 ├── .github/workflows/minio-binaries.yml  # GitHub Actions：MinIO/mc 多架构二进制构建与 Release 附件
-├── .cnb.yml                   # CNB 流水线：校验 / 版本发布 / 镜像 / MinIO 二进制附件
+├── .github/workflows/mysql-5.7.44-aarch64.yml  # GitHub Actions：MySQL 5.7.44 aarch64（Kylin V10）二进制构建与 Release 附件
+├── .cnb.yml                   # CNB 流水线：校验 / 版本发布 / 镜像 / MinIO 与 MySQL 5.7.44 aarch64 二进制附件
 └── Dockerfile                 # 工具箱镜像（封装全部脚本与文档）
 ```
 
@@ -177,6 +178,7 @@ cd kibana && ./manage.sh docker deploy           # Docker Kibana 9.6（先启动
 |---|---|---|
 | x86_64 + Debian/Ubuntu/CentOS | ✅ 已实测 | Memcached 全 Docker 形态在 Debian 12 上验证通过（见 `docs/memcached-test-report.md`）；etcd / MinIO 及版本升级在 CentOS 7.9（100/101/102）验证通过（见 `docs/etcd-minio-test-report.md`）；Kafka 4.4.0 / Elasticsearch 9.6.0 / Kibana 9.6.0 在 CentOS 7.9（100/101）离线验证通过（见 `docs/kafka-es-kibana-test-report.md`）；etcd / Kafka 裸机二进制 3 节点集群在 CentOS 7.9（100/101/102）验证通过（见 `docs/etcd-kafka-binary-cluster-test-report.md`） |
 | **aarch64 信创（银河麒麟 V10 / 鲲鹏 920）** | ✅ 已实测 | Memcached 全 Docker 形态在麒麟 V10 aarch64（64KB 页 / cgroup v1 / 无外网）验证通过（见 `docs/memcached-arm-test-report.md`） |
+| 麒麟 V10 aarch64 MySQL 5.7.44 | ✅ 源码编译已实测 / 🔄 CI 二进制包 | 官方无 5.7.44 aarch64 包；本机源码编译流程在麒麟 V10 aarch64（64KB 页）验证通过（见 [`mysql/01-standalone/mysql-5.7.44-kylin-v10-aarch64-source-build.md`](mysql/01-standalone/mysql-5.7.44-kylin-v10-aarch64-source-build.md)）；CI 按同一流程在 AlmaLinux 8.10 aarch64 容器构建 `mysql-5.7.44-linux-aarch64.tar.gz` 并做冒烟测试，待目标机复测 |
 | 信创离线环境 | 📄 有专门指南 | Docker 静态安装、arm64 镜像离线导入、跨架构构建 twemproxy：见 `docs/arm-offline-deploy.md`；Redis 裸机二进制集群在 ARM64 源码编译自动使用 `MALLOC=libc` 规避 jemalloc 64KB 页问题 |
 | 新增裸机二进制集群 | 🔄 已通过静态校验 | Redis / MySQL / MinIO / EMQX / Memcached / Elasticsearch 的 `04-cluster-binary`（Redis 为 `05-cluster-binary`）脚本已通过 `bash scripts/ci-validate.sh`，待真机多节点实测后补充测试报告；部署前请先按各子目录 README 核对系统/离线包/端口与安全项 |
 | 新增 Kibana 裸机单机 | 🔄 已通过静态校验 | 新增 `kibana/01-standalone`（Kibana 9.6.0 官方 tarball + systemd，支持 x86_64/aarch64 离线包、SHA512 校验、ES 连通/health 校验与 `manage.sh single` 入口），待真机安装实测后补充测试报告 |
@@ -200,8 +202,9 @@ cd kibana && ./manage.sh docker deploy           # Docker Kibana 9.6（先启动
 | push main 且 `vX.Y.Z` tag 已存在 | 仅静态校验，不重复发布 |
 | push main 且 VERSION 为新版本（tag 不存在） | 自动打 tag `vX.Y.Z`、创建 GitHub Release（`middleware-deploy-vX.Y.Z.tar.gz` + `.sha256` + Release Notes），并构建推送镜像三个 tag：`sha-<7位>`、`latest`、`<semver>` |
 | push main 且 `minio/**` / MinIO 构建脚本变更，或手动触发 MinIO Binaries | 从固定源码 tag 构建 `minio` + `mc` 的 `linux-amd64` / `linux-arm64` 压缩包与 `SHA256SUMS`；GitHub 上传 Actions 制品（手动触发默认发布 Release `minio-<MinIO版本>`），CNB 上传为 commit 附件 |
+| push main 且 MySQL 5.7.44 Kylin 源码编译文档 / 构建脚本变更，或手动触发 MySQL 5.7.44 aarch64 Binaries | 在 `ubuntu-24.04-arm`（AlmaLinux 8.10 aarch64 容器）按 Kylin V10 源码编译文档流程构建 `mysql-5.7.44-linux-aarch64.tar.gz`（含 MD5 校验、CMake 编译、初始化/启动/建库建表读写冒烟测试与 `SHA256SUMS`）；GitHub 上传 Actions 制品（手动触发默认发布 Release `mysql-5.7.44-aarch64`），CNB 在 `cnb:arch:arm64:v8` 节点构建并上传 commit 附件 |
 
-- 流水线：GitHub Actions 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 与 [`.github/workflows/minio-binaries.yml`](.github/workflows/minio-binaries.yml)，CNB 见 [`.cnb.yml`](.cnb.yml)；两侧读取同一 `VERSION` 并按相同逻辑出镜像，并共用 [`scripts/build-minio-binaries.sh`](scripts/build-minio-binaries.sh) 构建 MinIO 二进制。
+- 流水线：GitHub Actions 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)、[`.github/workflows/minio-binaries.yml`](.github/workflows/minio-binaries.yml) 与 [`.github/workflows/mysql-5.7.44-aarch64.yml`](.github/workflows/mysql-5.7.44-aarch64.yml)，CNB 见 [`.cnb.yml`](.cnb.yml)；两侧读取同一 `VERSION` 并按相同逻辑出镜像，并共用 [`scripts/build-minio-binaries.sh`](scripts/build-minio-binaries.sh) 构建 MinIO 二进制、[`scripts/build-mysql-5.7.44-aarch64.sh`](scripts/build-mysql-5.7.44-aarch64.sh) 构建 MySQL 5.7.44 aarch64 二进制。
 - 镜像：`ghcr.io/jackch3n/middleware-deploy`（GitHub）与 CNB 制品库镜像（`${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}`），内容为封装全部脚本与文档的运维工具箱（见 [`Dockerfile`](Dockerfile)）。
 - 发布流程：更新 `VERSION` 与 `CHANGELOG.md` → 提交 → 推送 `main` 到两个远程 → CI 自动完成 tag / Release / 镜像；版本号未变化时仅校验。
 

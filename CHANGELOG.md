@@ -19,6 +19,7 @@
 - **新增 Kibana 方案（9.6.0，仅 Docker）**：`kibana/02-docker` 使用 `docker.elastic.co/kibana/kibana:9.6.0`，容器名 `kibana`，外部网络 `es-net`（依赖 ES 单机 Docker），端口 5601，healthcheck 校验 `/api/status` 的 `"level":"available"`；`kibana/manage.sh` 支持 `docker deploy/status/start/stop/restart/verify/upgrade`（检查 `es-net`、本地镜像、备份 compose）。
 - **统一入口与文档**：根 `manage.sh` 纳入 `kafka`、`elasticsearch`（支持别名 `es`）、`kibana`；更新根 `README.md`、`docs/port-plan.md`（Kafka/ES/Kibana 端口与安全红线第 6 条）、`docs/server-plan.md`（机器分配/最低机器数/资源基线）。
 - **真机测试报告**：新增 `docs/kafka-es-kibana-test-report.md`（100/101 CentOS 7.9 离线验证 Kafka / Elasticsearch / Kibana 全形态）。
+- **MySQL 5.7.44 aarch64 源码构建流水线**：新增 `scripts/build-mysql-5.7.44-aarch64.sh`（固化 `mysql/01-standalone/mysql-5.7.44-kylin-v10-aarch64-source-build.md` 已验证的依赖安装、源码 MD5 校验、prctl 补丁、CMake 编译与安装流程，并增加初始化/启动/建库建表读写/关闭冒烟测试与 `mysql-5.7.44-linux-aarch64.tar.gz` + `SHA256SUMS` 打包）；新增 GitHub Actions `.github/workflows/mysql-5.7.44-aarch64.yml`（`ubuntu-24.04-arm` 上以 AlmaLinux 8.10 aarch64 容器构建，手动触发可发布 Release `mysql-5.7.44-aarch64`）与 CNB `mysql-5-7-44-aarch64-binaries` 流水线（`cnb:arch:arm64:v8` 节点构建并上传 commit 附件）；同步更新 Kylin 编译文档第 0 节与 MySQL/根 README。
 
 ### Fixed
 - **Kafka 裸机 systemd 停止状态**：Kafka 4.x 收到 SIGTERM 后以退出码 143 结束，原 `kafka.service` 无 `SuccessExitStatus`，`systemctl stop kafka` 后单元变为 `failed`；新增 `SuccessExitStatus=143`，停止后为 `inactive`。

@@ -46,6 +46,7 @@
 
 > 校验文件：`https://cdn.mysql.com/Downloads/MySQL-5.7/mysql-5.7.44-linux-glibc2.12-x86_64.tar.gz.md5`。
 > 5.7 官方 APT 仓库仅支持 Ubuntu bionic 且止步 5.7.42，不提供 5.7.44；官方 5.7 YUM 仓库仅 EL7 x86_64。
+> **aarch64（银河麒麟 V10 等 ARM64）**：官方无 5.7.44 aarch64 二进制包。仓库提供源码编译指南 [`01-standalone/mysql-5.7.44-kylin-v10-aarch64-source-build.md`](01-standalone/mysql-5.7.44-kylin-v10-aarch64-source-build.md)（Kylin V10 aarch64 64KB 页实测），并已固化为 CI 构建 `mysql-5.7.44-linux-aarch64.tar.gz`（GitHub Actions `mysql-5.7.44-aarch64.yml` 的 Release `mysql-5.7.44-aarch64` / Actions 制品，CNB `mysql-5-7-44-aarch64-binaries` commit 附件），下载解压到 `/data/mysql/5.7.44/mysql` 后按文档第 8~10 节部署，无需目标机编译。
 
 ### 官方源直链
 
@@ -72,6 +73,7 @@
 | Ubuntu 22.04/24.04 ARM64 | ⚠️ 脚本不支持自动安装 | 官方 APT 仓库未提供 `mysql-8.4-lts` arm64 包（`binary-arm64` 404）；脚本会提前报错。请使用上表 `aarch64` Generic 通用包手动部署，或改用 EL8/EL9 aarch64 官方 YUM 源 |
 | EL7（x86_64） | ⚠️ 8.0 兼容分支 / ✅ 5.7.44 兼容分支 | 默认走 `mysql80-community-release-el7-11` 安装 8.0.46（EOL）；设置 `MYSQL_VERSION=5.7.44` 走 `mysql57-community-release-el7-11` 安装 5.7.44（EOL，仅存量过渡） |
 | EL7（aarch64） | ❌ 5.7.44 不支持 | 5.7 官方 YUM 仓库仅提供 x86_64；请使用 Docker 形态 `mysql:5.7.44`（架构以 manifest 为准）或 8.x 方案 |
+| 银河麒麟 Kylin V10 aarch64（MySQL 5.7.44） | ✅ 源码编译 / CI 二进制包 | 官方无 aarch64 包；按 `01-standalone/mysql-5.7.44-kylin-v10-aarch64-source-build.md` 本机编译，或直接下载 CI 产出的 `mysql-5.7.44-linux-aarch64.tar.gz`（见文档第 0 节） |
 | Ubuntu 20.04(focal) | ⚠️ 8.0 兼容分支 | 官方 APT 源无 `mysql-8.4-lts`，使用发行版 `mysql-server` 8.0（EOL） |
 | Generic tarball（x86_64/aarch64） | 手动/离线 | 需 glibc ≥2.28（EL8/EL9、Kylin V10、Ubuntu 22.04+ 满足；CentOS 7 glibc 2.17 不适用） |
 
@@ -84,7 +86,8 @@ mysql/
 ├── 01-standalone/                   # 方案一：裸机单机
 │   ├── README.md                    # 裸机安装/下载地址/参数/验证/升级/安全
 │   ├── install-mysql.sh             # 双分支安装脚本（EL7/8/9、Kylin V10、Ubuntu 20.04/22.04/24.04）
-│   └── my.cnf                       # 生产调优配置（按 8G 内存规划）
+│   ├── my.cnf                       # 生产调优配置（按 8G 内存规划）
+│   └── mysql-5.7.44-kylin-v10-aarch64-source-build.md  # 银河麒麟 V10 aarch64 源码编译 5.7.44 指南（含 CI 二进制包）
 ├── 02-docker/                       # 方案二：Docker 单机
 │   ├── README.md                    # 镜像下载/Compose 参数/验证/离线/升级/安全
 │   ├── docker-compose.yml           # 镜像 mysql:8.4.13，容器名 mysql，端口 3306，卷 mysql-data
@@ -292,7 +295,7 @@ SHOW STATUS LIKE 'Rpl_semi_sync_source_clients';
 - **`mysqladmin ping` 只要服务响应即返回 alive，即使密码错误**：不能主要依赖它判断凭据正确，请用 `mysql -uroot -p'密码' -e 'SELECT 1'` 验证；
 - **Ubuntu 22.04/24.04 ARM64 无法用官方 APT 源安装 8.4**：官方 APT 仓库未提供 `mysql-8.4-lts` arm64 包，脚本会明确报错；请使用官方 Generic `mysql-8.4.13-linux-glibc2.28-aarch64.tar.xz` 手动部署，或使用 EL8/EL9 aarch64 官方 YUM 源；
 - **EL7 / Ubuntu 20.04 的 8.0 兼容分支已 EOL**：仅作存量系统过渡，建议升级操作系统以使用 8.4 LTS；
-- **5.7.44 兼容分支如何选择与限制**：设置 `MYSQL_VERSION=5.7.44`；Docker 形态可用（`mysql:5.7.44` 镜像，架构以 `docker manifest inspect mysql:5.7.44` 为准），裸机形态仅 EL7 x86_64 官方 YUM 源可自动安装；Ubuntu 官方 APT 的 5.7 仓库止步 5.7.42，不提供 5.7.44；5.7 已于 2023-10-31 EOL，不支持 `SET PERSIST`、`caching_sha2_password`、`CHANGE REPLICATION SOURCE` 等 8.x 语法，且不支持 5.7 -> 8.4 直接原地升级；详见各子目录 README；
+- **5.7.44 兼容分支如何选择与限制**：设置 `MYSQL_VERSION=5.7.44`；Docker 形态可用（`mysql:5.7.44` 镜像，架构以 `docker manifest inspect mysql:5.7.44` 为准），裸机形态仅 EL7 x86_64 官方 YUM 源可自动安装；Ubuntu 官方 APT 的 5.7 仓库止步 5.7.42，不提供 5.7.44；**银河麒麟 V10 aarch64 等 ARM64 环境**无官方包，按 [`01-standalone/mysql-5.7.44-kylin-v10-aarch64-source-build.md`](01-standalone/mysql-5.7.44-kylin-v10-aarch64-source-build.md) 源码编译或使用 CI 预构建的 `mysql-5.7.44-linux-aarch64.tar.gz`；5.7 已于 2023-10-31 EOL，不支持 `SET PERSIST`、`caching_sha2_password`、`CHANGE REPLICATION SOURCE` 等 8.x 语法，且不支持 5.7 -> 8.4 直接原地升级；详见各子目录 README；
 - **升级回退**：MySQL 不支持降级，升级前必须备份（`manage.sh <形态> backup` 或 `mysqldump`）；
 - 更详细的安装/升级/故障演练 FAQ 见各子目录 README：
   - [`01-standalone/README.md`](01-standalone/README.md)

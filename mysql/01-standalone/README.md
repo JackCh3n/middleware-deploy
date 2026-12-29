@@ -26,6 +26,8 @@
 
 > 校验文件：`https://cdn.mysql.com/Downloads/MySQL-5.7/mysql-5.7.44-linux-glibc2.12-x86_64.tar.gz.md5`。
 > 5.7 官方 APT 仓库仅支持 Ubuntu bionic 且止步 5.7.42，不提供 5.7.44；EL8/EL9/Ubuntu/Kylin（非显式 EL7 尝试）请使用 Docker 形态 `mysql:5.7.44`（架构以 `docker manifest inspect mysql:5.7.44` 为准）或手工部署上述 Generic 包。
+>
+> **银河麒麟 V10 aarch64 等 ARM64 环境**：官方无 5.7.44 aarch64 二进制包，详见 [`mysql-5.7.44-kylin-v10-aarch64-source-build.md`](mysql-5.7.44-kylin-v10-aarch64-source-build.md)（Kylin V10 aarch64 64KB 页实测）。除本机按文档源码编译外，仓库 CI 已将该流程固化为构建脚本 [`scripts/build-mysql-5.7.44-aarch64.sh`](../../scripts/build-mysql-5.7.44-aarch64.sh)：GitHub Actions（`.github/workflows/mysql-5.7.44-aarch64.yml`，手动触发可发布 Release `mysql-5.7.44-aarch64` / Actions 制品）与 CNB（`mysql-5-7-44-aarch64-binaries` arm64 节点，commit 附件）会产出 `mysql-5.7.44-linux-aarch64.tar.gz`，可免编译直接解压到 `/data/mysql/5.7.44/mysql` 后按文档第 8~10 节部署。
 
 ### 官方源地址与架构支持
 
@@ -48,6 +50,7 @@
 | --- | --- |
 | `install-mysql.sh` | 裸机单机安装脚本：OS/依赖检查 → 安装 MySQL 社区源/发行版包 → 备份并安装 `my.cnf` → 启动并设置 root 密码 → 验证 `mysqladmin ping` |
 | `my.cnf` | 生产调优配置模板（按 8G 内存规划：utf8mb4、max_connections、InnoDB buffer pool 4G、GTID/binlog、慢查询等）；CentOS/Kylin 安装到 `/etc/my.cnf`，Ubuntu 安装到 `/etc/mysql/mysql.conf.d/zz-middleware.cnf` |
+| `mysql-5.7.44-kylin-v10-aarch64-source-build.md` | 银河麒麟 V10 aarch64 本机源码编译 MySQL 5.7.44 部署指南（64KB 页环境已验证；第 0 节含 CI 预编译二进制包下载与解压步骤） |
 | `README.md` | 本文件 |
 
 ## 2. 部署前准备

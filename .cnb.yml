@@ -7,6 +7,10 @@
 #   - MinIO 社区版 source-only：minio/** 或构建脚本变更时，使用 golang:1.24.8
 #     从固定源码 tag 构建 minio/mc 的 linux-amd64 + linux-arm64 二进制，
 #     并上传为当前 commit 附件（对应 GitHub Actions: .github/workflows/minio-binaries.yml）
+#   - MySQL 5.7.44 aarch64（Kylin V10）：Kylin 源码编译文档/构建脚本变更时，在
+#     cnb:arch:arm64:v8 节点 + almalinux:8.10 容器中按已验证文档流程构建
+#     mysql-5.7.44-linux-aarch64.tar.gz（含冒烟测试）并上传为当前 commit 附件
+#     （对应 GitHub Actions: .github/workflows/mysql-5.7.44-aarch64.yml）
 main:
   push:
     - name: validate-and-release
@@ -84,6 +88,35 @@ main:
             attachments:
               - "./dist/minio-binaries/*.tar.gz"
               - "./dist/minio-binaries/SHA256SUMS"
+    - name: mysql-5-7-44-aarch64-binaries
+      ifModify:
+        - "mysql/01-standalone/mysql-5.7.44-kylin-v10-aarch64-source-build.md"
+        - "scripts/build-mysql-5.7.44-aarch64.sh"
+        - ".github/workflows/mysql-5.7.44-aarch64.yml"
+        - ".cnb.yml"
+      runner:
+        tags: "cnb:arch:arm64:v8"
+        cpus: 8
+      docker:
+        image: almalinux:8.10
+      env:
+        MYSQL_VERSION: "5.7.44"
+        MYSQL_BOOST_MD5: "1a637fce4599d9bf5f1c81699f086274"
+        # cpus=8 时构建内存约 16G；容器内 /proc/meminfo 为宿主机内存，显式指定 -j4 防止并行链接 OOM
+        BUILD_JOBS: "4"
+        SMOKE_TEST: "1"
+      stages:
+        - name: 构建 MySQL 5.7.44 aarch64 二进制
+          # 单位毫秒；默认 Job 超时为 2 小时，源码编译 + 打包适当放宽到 3 小时
+          timeout: 10800000
+          script: |
+            bash scripts/build-mysql-5.7.44-aarch64.sh
+        - name: 上传 commit 附件
+          image: cnbcool/attachments:latest
+          settings:
+            attachments:
+              - "./dist/mysql-binaries/*.tar.gz"
+              - "./dist/mysql-binaries/SHA256SUMS"
   pull_request:
     - name: pr-validate
       stages:
