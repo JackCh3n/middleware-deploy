@@ -22,7 +22,7 @@ services:
     command: ["redis-server", "/etc/redis/redis.conf", "--requirepass", "${REDIS_PASS}"]
     healthcheck:
       # $$ 为 compose 转义，容器内 shell 展开 $REDIS_PASS 后认证探测
-      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASS --no-auth-warning ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASS\" --no-auth-warning ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5

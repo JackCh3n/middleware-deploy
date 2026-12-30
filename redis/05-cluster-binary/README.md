@@ -61,7 +61,7 @@
    - **预编译二进制**：设置 `REDIS_BIN_DIR=/path/to/bin`（目录内需有可执行 `redis-server` 与 `redis-cli`），或把两个文件直接放到脚本同目录；
    - **本地源码包**：准备 `redis-8.12.2.tar.gz` 放到脚本同目录或 `/usr/local/src/`（也可 `REDIS_TARBALL=/path/...`），需要 `gcc`（8+，建议 10+）、`make`；
    - **在线下载**：无本地包时脚本从 `https://download.redis.io/releases/redis-8.12.2.tar.gz` 下载（官方下载页：`https://redis.io/downloads/`）；该源码包与 CPU 架构无关，x86_64 与 ARM64 通用，ARM64 自动使用 `MALLOC=libc` 编译；离线环境建议用前两种方式（预编译二进制须匹配目标架构）。
-6. **密码**：部署未指定 `REDIS_PASS` 且本机无已有凭据时自动生成 20 位随机密码并打印；**三台节点必须使用同一密码**——第 1 台安装后把打印的密码传给第 2/3 台的 `REDIS_PASS`（或三台统一指定 `REDIS_PASS`）；仅支持字母/数字/`._@%+=:,/-`，长度至少 8 位。
+6. **密码**：部署未指定 `REDIS_PASS` 且本机无已有凭据时自动生成 20 位随机密码并打印；**三台节点必须使用同一密码**——第 1 台安装后把打印的密码传给第 2/3 台的 `REDIS_PASS`（或三台统一指定 `REDIS_PASS`）；仅支持字母/数字/`._@%+=:,/?-`，长度至少 8 位。
 
 > 密码管理：`sudo ./manage.sh cluster-binary show-password` 查看；`sudo ./manage.sh cluster-binary change-password [新密码]` 在线修改本机两实例；`sudo ./manage.sh cluster-binary reset-password [新密码]` 忘记旧密码时重写配置并重启本机两实例（省略新密码均随机生成，支持 `-y` 免确认）。**三台需依次执行相同操作/相同新密码，完成后在任意一台执行 `verify`。**
 

@@ -65,7 +65,7 @@ FAILED=0       # verify 动作的失败断言计数
 # ---------- 输出与通用辅助 ----------
 info()  { echo "[INFO] ==> $*"; }
 ok()    { echo "[OK] $*"; }
-error() { echo "[ERROR] $*"; exit 1; }
+error() { echo "[ERROR] $*" >&2; exit 1; }
 
 assert_root() {
     # 裸机形态需要 root（systemctl / 读写 /usr/local/redis）
@@ -119,8 +119,8 @@ gen_random_password() {  # 生成 20 位字母数字随机密码（避免特殊�
 validate_redis_password() {
     local pw="$1"
     [ "${#pw}" -ge 8 ] || error "新密码长度至少 8 位，请使用强口令"
-    printf '%s' "${pw}" | grep -Eq '^[A-Za-z0-9._@%+=:,/-]+$' \
-        || error "新密码仅支持字母/数字/._@%+=:,/-（避免空格、|、&、#、引号等特殊字符）"
+    printf '%s' "${pw}" | grep -Eq '^[A-Za-z0-9._@%+=:,/?-]+$' \
+        || error "新密码仅支持字母/数字/._@%+=:,/?-（避免空格、|、&、#、引号等特殊字符）"
 }
 
 resolve_new_password() {  # $1=命令行新密码（可空）；为空回退 REDIS_NEW_PASS，再为空则随机生成
@@ -337,7 +337,7 @@ Redis 一键运维脚本 manage.sh
 部署密码：
   - 未指定 REDIS_PASS 时自动生成 20 位随机密码并打印/写入对应配置或凭据文件；
   - 指定密码：REDIS_PASS='你的强密码' ./manage.sh <形态> deploy
-  - 密码仅支持字母/数字/._@%+=:,/-，长度至少 8 位
+  - 密码仅支持字母/数字/._@%+=:,/?-，长度至少 8 位
   - cluster-binary（裸机二进制集群）同样支持 show-password / change-password / reset-password，
     由 05-cluster-binary/manage-local.sh 在本机执行（三台节点需依次执行相同操作）
   - standalone 自动识别 middleware-deploy 布局（/usr/local/redis/etc）与

@@ -80,8 +80,8 @@ gen_random_password() {  # 生成 20 位字母数字随机密码（避免特殊�
 validate_redis_password() {
   local pw="$1"
   [ "${#pw}" -ge 8 ] || die "REDIS_PASS 长度至少 8 位，请使用强口令"
-  printf '%s' "${pw}" | grep -Eq '^[A-Za-z0-9._@%+=:,/-]+$' \
-    || die "REDIS_PASS 仅支持字母/数字/._@%+=:,/-（避免空格、|、&、#、引号等影响配置与 systemd 解析的字符）"
+  printf '%s' "${pw}" | grep -Eq '^[A-Za-z0-9._@%+=:,/?-]+$' \
+    || die "REDIS_PASS 仅支持字母/数字/._@%+=:,/?-（避免空格、|、&、#、引号等影响配置与 systemd 解析的字符）"
 }
 
 # 已有 cluster.env 时，未显式传入节点列表/基础端口则复用上次参数

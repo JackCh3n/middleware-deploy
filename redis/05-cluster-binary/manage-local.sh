@@ -80,8 +80,8 @@ gen_random_password() {  # 生成 20 位字母数字随机密码（避免特殊�
 validate_redis_password() {
   local pw="$1"
   [ "${#pw}" -ge 8 ] || die "新密码长度至少 8 位，请使用强口令"
-  printf '%s' "${pw}" | grep -Eq '^[A-Za-z0-9._@%+=:,/-]+$' \
-    || die "新密码仅支持字母/数字/._@%+=:,/-（避免空格、|、&、#、引号等特殊字符）"
+  printf '%s' "${pw}" | grep -Eq '^[A-Za-z0-9._@%+=:,/?-]+$' \
+    || die "新密码仅支持字母/数字/._@%+=:,/?-（避免空格、|、&、#、引号等特殊字符）"
 }
 
 resolve_new_password() {  # $1=命令行新密码（可空）；为空回退 REDIS_NEW_PASS，再为空则随机生成
