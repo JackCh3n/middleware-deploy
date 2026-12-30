@@ -672,7 +672,10 @@ cmd_svc() {
         standalone)
             assert_root
             info "systemctl ${ACTION} ${SA_SERVICE} ..."
-            systemctl "${ACTION}" "${SA_SERVICE}"
+            if ! systemctl "${ACTION}" "${SA_SERVICE}"; then
+                sa_hint_etc_redis_start_issue "$(systemctl is-active "${SA_SERVICE}" 2>/dev/null || true)"
+                error "systemctl ${ACTION} ${SA_SERVICE} 失败，请按上方提示排查"
+            fi
             sleep 1
             echo "  当前状态：systemctl is-active → $(systemctl is-active "${SA_SERVICE}" 2>/dev/null || true)"
             ok "standalone ${ACTION} 完成"
@@ -708,13 +711,36 @@ sa_ping_pass() {
     REDISCLI_AUTH="${pass}" "${SA_CLI}" -p "${SA_PORT}" --no-auth-warning ping 2>/dev/null | tr -d '\r' || true
 }
 
+sa_hint_etc_redis_start_issue() {  # $1=systemctl is-active 结果；redis-docker-build 布局启动失败时给出排查提示
+    local act="${1:-unknown}" hinted=0
+    [ "${SA_LAYOUT}" = "etc-redis" ] || return 0
+    echo "  当前 systemctl is-active ${SA_SERVICE} → ${act}" >&2
+    if [ -f "${SA_CONF_FILE}" ] && id redis >/dev/null 2>&1 && command -v su >/dev/null 2>&1 \
+        && ! su -s /bin/sh redis -c "test -r '${SA_CONF_FILE}'" 2>/dev/null; then
+        echo "  原因提示：redis 用户无法读取 ${SA_CONF_FILE}（redis-docker-build install.sh 可能将配置安装为 root:root 0640）；请执行：chown redis:redis ${SA_CONF_FILE} && chmod 0640 ${SA_CONF_FILE} && systemctl start ${SA_SERVICE}" >&2
+        hinted=1
+    fi
+    if systemctl cat "${SA_SERVICE}" 2>/dev/null | grep -qE '^[[:space:]]*Type=notify[[:space:]]*$'; then
+        echo "  原因提示：${SA_SERVICE} 使用 Type=notify，但 redis-docker-build 默认构建未启用 USE_SYSTEMD（BUILD-INFO.txt 中 'TLS / systemd' 为 no），Redis 不会发送 sd_notify READY，systemd 会等待约 90 秒后报 start operation timed out；请将 unit 改为 Type=simple、ExecStart 去掉 --supervised systemd，配置 supervised 改为 no，并删除 ExecStop 后 systemctl daemon-reload 再启动" >&2
+        hinted=1
+    fi
+    [ "${hinted}" = "1" ] || echo "  请排查：journalctl -u ${SA_SERVICE} -n 50 --no-pager" >&2
+}
+
 sa_change_password() {
-    local new="$1" old p
+    local new="$1" old p act
     assert_root
     [ -x "${SA_CLI}" ] || error "未找到 ${SA_CLI}，请先执行 ./manage.sh standalone deploy"
     [ -f "${SA_CONF_FILE}" ] || error "未检测到 ${SA_CONF_FILE}，请先执行 ./manage.sh standalone deploy"
     if [ "${SA_LAYOUT}" = "etc-redis" ] && [ -f "/etc/redis/sentinel.conf" ]; then
         error "检测到 /etc/redis/sentinel.conf：本机是主从+哨兵部署而非独立 standalone；请先停三台哨兵后使用 ./manage.sh sentinel change-password '<新密码>'（三台需相同新密码）"
+    fi
+    if [ "${SA_LAYOUT}" = "etc-redis" ]; then
+        act="$(systemctl is-active "${SA_SERVICE}" 2>/dev/null || true)"
+        if [ "${act}" != "active" ]; then
+            sa_hint_etc_redis_start_issue "${act}"
+            error "redis 服务未运行（${act:-unknown}），无法在线修改密码；请先启动 redis 后重试，或改用 ./manage.sh standalone reset-password"
+        fi
     fi
     old="${REDIS_PASS:-$(sa_saved_password)}"
     [ -n "${old}" ] || error "未找到当前密码；请使用 ./manage.sh standalone reset-password 重置"
@@ -742,7 +768,10 @@ sa_reset_password() {
     set_conf_line "${SA_CONF_FILE}" '^[[:space:]]*requirepass[[:space:]]' "requirepass ${new}"
     write_env_file "${SA_ENV_FILE}" "${new}"
     info "重启 redis 服务使新密码生效..."
-    systemctl restart redis || error "systemctl restart redis 失败，请排查 journalctl -u redis"
+    systemctl restart redis || {
+        sa_hint_etc_redis_start_issue "$(systemctl is-active "${SA_SERVICE}" 2>/dev/null || true)"
+        error "systemctl restart redis 失败，请排查 journalctl -u redis"
+    }
     for i in $(seq 1 30); do
         p="$(sa_ping_pass "${new}")"
         if [ "${p}" = "PONG" ]; then break; fi

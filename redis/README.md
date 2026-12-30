@@ -89,6 +89,12 @@ REDIS_PASS='Str0ngPass_2026' bash install-redis.sh
 脚本自动完成：解析密码（显式 `REDIS_PASS` > 已有安装沿用 > 随机生成）→ 装依赖（yum/apt 双分支）→ 下载编译 redis-8.12.2（仅核心）→ 安装到 /usr/local/redis → 创建无登录系统用户 redis → 部署 redis.conf、凭据文件 `/usr/local/redis/etc/redis.env`（0600）与 systemd 服务 → 启动并验证；安装结果会打印当前密码。
 
 > **兼容说明**：若机器使用 `redis-docker-build` 产物包的扁平安装布局（`install.sh` 安装到 `/etc/redis/redis.conf`、`/usr/local/bin/redis-cli`、数据目录 `/var/lib/redis`），`manage.sh standalone` 会自动识别并改用该布局；`show-password` / `change-password` / `reset-password` / `status` / `verify` / `backup` 均可用。`upgrade` 不支持跨布局，请用原产物包的 `install.sh` 升级。
+>
+> **已知问题（`redis-docker-build` 产物包 `install.sh`）**：
+> 1. `install.sh` 在 `create_user_and_dirs`（chown `/etc/redis`）之后又以 root:root 0640 安装 `/etc/redis/redis.conf`，可能导致 `redis.service`（`User=redis`）启动失败：`Fatal error, can't open config file '/etc/redis/redis.conf': Permission denied`。执行 `chown redis:redis /etc/redis/redis.conf && chmod 0640 /etc/redis/redis.conf && systemctl start redis` 修复；`manage.sh standalone change-password/reset-password` 在服务未运行时也会检查并提示该权限问题；
+> 2. 产物包内 `redis.service` 模板的 `ExecStop` 含 `redis-cli -a ${REDIS_PASSWORD} shutdown`（未配置该环境变量），建议检查 `systemctl cat redis`，若存在该行则删除 `ExecStop` 行改用 systemd 默认 SIGTERM（`systemctl daemon-reload` 后重启），避免停止/重启时认证失败；新装实例默认 `requirepass ChangeMe_StrongPassword_2026` 为占位密码，务必立即用 `./manage.sh standalone change-password '<强密码>' -y` 替换；
+> 3. 产物包示例配置 `/etc/redis/redis.conf` 的 `bind 127.0.0.1 192.168.1.10` 含占位地址 `192.168.1.10`，未替换为本机实际 IP 时 `redis.service` 启动会报 `Could not create server TCP listening socket 192.168.1.10:6379: bind: Cannot assign requested address`（`journalctl -u redis` 可见）。安装后执行 `ip -4 -o addr show scope global` 确认本机 IP，将 `bind` 改为 `bind 127.0.0.1 <本机IP>`（仅本机访问可只写 `bind 127.0.0.1`），修改后重新 `chown redis:redis /etc/redis/redis.conf && chmod 0640 /etc/redis/redis.conf` 再启动；
+> 4. 产物包默认构建 `USE_SYSTEMD=no`（`BUILD-INFO.txt` 的 `TLS / systemd` 为 `no`），但示例 unit 使用 `Type=notify`、`ExecStart` 带 `--supervised systemd`，示例配置含 `supervised systemd`：Redis 无法发送 sd_notify `READY=1`，`systemctl start redis` 会等待约 90 秒后报 `start operation timed out`（日志里 Redis 其实已启动，进程被 systemd 终止）。修复：unit 改为 `Type=simple`，`ExecStart` 改为 `/usr/local/bin/redis-server /etc/redis/redis.conf`，配置 `supervised` 改为 `no`，删除 `ExecStop` 后 `systemctl daemon-reload` 再启动（与 `deploy-node.sh` 生成的 `Type=simple`/`supervised no` 一致）。
 
 验证：
 
