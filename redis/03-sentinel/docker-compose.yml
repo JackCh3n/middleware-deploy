@@ -3,6 +3,8 @@
 # 由 deploy.sh 自动生成 conf/ 目录下 6 份配置后启动；
 # 容器自定义网络内服务名即主机名（redis-master / redis-replica1 / ...）
 # 宿主端口：主 6379、副本 6380/6381、哨兵 26379/26380/26381
+# 密码说明：生成到 conf/*.conf（默认随机，deploy.sh / manage.sh 维护）；
+#           healthcheck 从挂载的配置文件中读取 requirepass，不再依赖环境变量
 # =============================================================================
 services:
   redis-master:
@@ -11,16 +13,12 @@ services:
     restart: unless-stopped
     ports:
       - "6379:6379"
-    environment:
-      # 密码来自 deploy.sh 顶部 REDIS_PASS（export 后插值），与生成的主配置一致
-      REDIS_PASS: "${REDIS_PASS:-ChangeMe_123}"
     volumes:
       - ./conf/master.conf:/etc/redis/redis.conf:ro
       - redis-master-data:/data
     command: ["redis-server", "/etc/redis/redis.conf"]
     healthcheck:
-      # $$ 为 compose 转义，容器内 shell 展开 $REDIS_PASS 后认证探测
-      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASS ping | grep PONG"]
+      test: ["CMD-SHELL", "PASS=$$(awk '/^[[:space:]]*requirepass[[:space:]]/{print $$2; exit}' /etc/redis/redis.conf); redis-cli -a \"$$PASS\" --no-auth-warning ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -33,14 +31,12 @@ services:
     restart: unless-stopped
     ports:
       - "6380:6379"
-    environment:
-      REDIS_PASS: "${REDIS_PASS:-ChangeMe_123}"
     volumes:
       - ./conf/replica1.conf:/etc/redis/redis.conf:ro
       - redis-replica1-data:/data
     command: ["redis-server", "/etc/redis/redis.conf"]
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASS ping | grep PONG"]
+      test: ["CMD-SHELL", "PASS=$$(awk '/^[[:space:]]*requirepass[[:space:]]/{print $$2; exit}' /etc/redis/redis.conf); redis-cli -a \"$$PASS\" --no-auth-warning ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -53,14 +49,12 @@ services:
     restart: unless-stopped
     ports:
       - "6381:6379"
-    environment:
-      REDIS_PASS: "${REDIS_PASS:-ChangeMe_123}"
     volumes:
       - ./conf/replica2.conf:/etc/redis/redis.conf:ro
       - redis-replica2-data:/data
     command: ["redis-server", "/etc/redis/redis.conf"]
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASS ping | grep PONG"]
+      test: ["CMD-SHELL", "PASS=$$(awk '/^[[:space:]]*requirepass[[:space:]]/{print $$2; exit}' /etc/redis/redis.conf); redis-cli -a \"$$PASS\" --no-auth-warning ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -82,7 +76,7 @@ services:
       - redis-replica1
       - redis-replica2
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -p 26379 ping | grep PONG"]
+      test: ["CMD-SHELL", "redis-cli -p 26379 ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -103,7 +97,7 @@ services:
       - redis-replica1
       - redis-replica2
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -p 26379 ping | grep PONG"]
+      test: ["CMD-SHELL", "redis-cli -p 26379 ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -124,7 +118,7 @@ services:
       - redis-replica1
       - redis-replica2
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -p 26379 ping | grep PONG"]
+      test: ["CMD-SHELL", "redis-cli -p 26379 ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5

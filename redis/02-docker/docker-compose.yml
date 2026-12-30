@@ -1,8 +1,9 @@
 # =============================================================================
 # Redis 单容器部署（Compose V2）
-# 使用：docker compose up -d
-# 注意：environment.REDIS_PASS 必须与 conf/redis.conf 中 requirepass 保持一致，
-#       healthcheck 通过容器内 $REDIS_PASS 环境变量执行认证 ping
+# 使用：bash deploy.sh（默认随机密码，或 REDIS_PASS=... bash deploy.sh 指定密码）
+#       密码保存在同目录 .env（0600，已被 .gitignore 忽略），本文件不再写死密码
+# 注意：直接执行 docker compose up -d 需已存在 .env；healthcheck 通过容器内
+#       $REDIS_PASS 环境变量执行认证 ping
 # =============================================================================
 services:
   redis:
@@ -12,15 +13,16 @@ services:
     ports:
       - "6379:6379"
     environment:
-      # 访问密码（必须修改！且必须与 conf/redis.conf 的 requirepass 一致）
-      REDIS_PASS: "ChangeMe_123"
+      # 访问密码来自 .env（由 deploy.sh / manage.sh 维护），缺失时 compose 直接报错拒绝启动
+      REDIS_PASS: "${REDIS_PASS:?REDIS_PASS is required; run deploy.sh first to generate .env}"
     volumes:
       - redis-data:/data
       - ./conf/redis.conf:/etc/redis/redis.conf:ro
-    command: ["redis-server", "/etc/redis/redis.conf"]
+    # 密码通过命令行参数注入（覆盖 conf 中不存在的 requirepass，避免运行时改写受版本控制的配置文件）
+    command: ["redis-server", "/etc/redis/redis.conf", "--requirepass", "${REDIS_PASS}"]
     healthcheck:
       # $$ 为 compose 转义，容器内 shell 展开 $REDIS_PASS 后认证探测
-      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASS ping | grep PONG"]
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASS --no-auth-warning ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5

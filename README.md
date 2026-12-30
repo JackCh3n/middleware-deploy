@@ -67,7 +67,7 @@ middleware-deploy/
 bash common/install-docker.sh
 
 # 2) 进入任意中间件目录，按其 README 执行，例如：
-cd redis/04-cluster && bash create-cluster.sh    # 一键 3主3从
+cd redis/04-cluster && bash create-cluster.sh    # 一键 3主3从（默认随机密码，输出中打印可用密码；REDIS_PASS=... 可指定）
 cd mysql/03-master-slave && bash setup-replication.sh && bash verify.sh
 # MySQL 5.7.44 兼容分支（5.7 已 EOL，仅存量系统兼容；裸机仅 EL7 x86_64，Docker 形态架构以 manifest 为准）：
 # cd mysql/03-master-slave && MYSQL_VERSION=5.7.44 bash setup-replication.sh && bash verify.sh
@@ -110,6 +110,9 @@ cd kibana && ./manage.sh docker deploy           # Docker Kibana 9.6（先启动
 ./manage.sh mysql ms failover             # 主库宕机后的故障提升（校验旧主确已不可达）
 ./manage.sh redis sentinel failover       # 哨兵手动触发切换并验证新主
 ./manage.sh redis cluster upgrade 7.4 -y  # 集群滚动升级（按实际角色先从后主）
+./manage.sh redis cluster show-password   # 查看 Redis 集群当前密码（五种形态均支持）
+./manage.sh redis cluster change-password 'NewPass_2026' -y  # 已知旧密码在线修改（哨兵/集群/裸机均支持）
+./manage.sh redis cluster reset-password -y                  # 忘记旧密码重置（重写配置并重启，需确认/-y）
 ./manage.sh nginx single upgrade 1.27.4   # 源码热升级（USR2/WINCH，连接不中断）
 ./manage.sh nginx ha switch to-backup     # VIP 主动切到对端（计划内维护）
 ./manage.sh oracle dg switchover -y       # Data Guard 计划内切换
@@ -155,7 +158,7 @@ cd kibana && ./manage.sh docker deploy           # Docker Kibana 9.6（先启动
 
 ## 统一规范（全库约定）
 
-1. **密码必须修改**：所有脚本/编排文件中密码统一以 `ChangeMe_123`（MySQL 因 validate_password MEDIUM 策略使用 `ChangeMe_123!` / `ChangeMe_Repl_123!`；EMQX 另含 `EMQX_NODE_COOKIE`）占位并集中在文件顶部变量区，投产前逐一替换；多机集群要求各节点密码/密钥/Cookie 完全一致；建议入库前接入配置管理或密钥管理。
+1. **密码策略**：**Redis（五种形态）与 MinIO 裸机单机** 部署默认自动生成随机密码并打印，支持通过环境变量（Redis 为 `REDIS_PASS`，MinIO 为 `MINIO_ROOT_PASSWORD`）指定，并提供查看/修改/重置密码动作（Redis：`show-password` / `change-password` / `reset-password`；MinIO：`--pwd`）；Redis 运行时密码写入 0600 凭据文件/生成配置并加入 `.gitignore`，不进入版本库。其余中间件脚本/编排中的 `ChangeMe_123`（MySQL 因 validate_password MEDIUM 策略使用 `ChangeMe_123!` / `ChangeMe_Repl_123!`；EMQX 另含 `EMQX_NODE_COOKIE`）为占位密码，投产前必须逐一替换；多机集群要求各节点密码/密钥/Cookie 完全一致；建议入库前接入配置管理或密钥管理。
 2. **脚本规范**：bash 一律 `#!/usr/bin/env bash` + `set -euo pipefail`，中文注释，`[INFO]/[ERROR]` 进度输出，出错即停；CentOS 与 Ubuntu 双分支兼容。
 3. **容器规范**：Compose V2 写法（`docker compose`），固定镜像版本 tag，`restart: unless-stopped`，自定义 bridge 网络，固定 container_name，关键服务带 healthcheck。
 4. **防火墙与安全原则**：只放行规划端口与来源网段（见 `docs/port-plan.md`）；Memcached/Redis 等无鉴权或弱鉴权服务严禁暴露公网；Kafka 默认 PLAINTEXT 无认证、EMQX 默认未启用客户端认证/ACL/TLS；**Elasticsearch 裸机单机默认 secure（HTTP/transport TLS + 强口令），仅显式 `ES_SECURITY_MODE=insecure` 时关闭安全；Elasticsearch Docker/集群演练默认关闭 security，Kibana 默认对应演练无认证配置**，生产必须启用 SASL/TLS/ACL、EMQX 认证/ACL/TLS 与 ES security/TLS/强口令并限制来源；MySQL 只能通过内网/白名单访问 3306 且必须修改 root/repl 默认密码。

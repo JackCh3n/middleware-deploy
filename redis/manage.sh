@@ -7,20 +7,25 @@
 # 用法：./manage.sh <形态> <动作> [参数] [-y]
 #       不带参数或 ./manage.sh help 打印完整用法矩阵
 # 说明：
-#   - -y 为全局标志，可放在任意参数位置，跳过破坏性动作（failover/upgrade）确认
-#   - 修改密码时：除本脚本顶部 REDIS_PASS 外，请同步修改各子目录脚本/配置
-#     （对照关系见 README.md 第 6.2 节）
+#   - -y 为全局标志，可放在任意参数位置，跳过破坏性动作（failover/upgrade/密码修改/重置）确认
+#   - 部署时默认生成随机密码；也可通过 REDIS_PASS 环境变量指定部署密码
+#   - 密码管理：show-password（查看）/ change-password [新密码]（已知旧密码在线修改）
+#     / reset-password [新密码]（忘记旧密码时重写配置并重启，省略新密码则随机生成）
+#   - 各形态密码自动保存于配置文件/凭据文件，脚本不再依赖写死的 REDIS_PASS
 # =============================================================================
 set -euo pipefail
 
 # ============================ 顶部变量（按需修改） ============================
-REDIS_PASS="${REDIS_PASS:-ChangeMe_123}"   # 统一密码：支持环境变量覆盖，须与各形态部署密码一致
+REDIS_PASS="${REDIS_PASS:-}"               # 可选：覆盖当前操作使用的密码；留空则自动读取各形态配置/凭据
+REDIS_NEW_PASS="${REDIS_NEW_PASS:-}"       # 可选：change/reset-password 未传命令行参数时使用的新密码
 MASTER_NAME="mymaster"                     # 哨兵监控的主节点名称（与 03-sentinel/deploy.sh 一致）
 # 裸机形态路径（与 01-standalone/install-redis.sh 顶部保持一致）
 SA_INSTALL_DIR="/usr/local/redis"
 SA_BIN="${SA_INSTALL_DIR}/bin"
 SA_CLI="${SA_BIN}/redis-cli"
 SA_CONF_DIR="${SA_INSTALL_DIR}/etc"
+SA_CONF_FILE="${SA_CONF_DIR}/redis.conf"
+SA_ENV_FILE="${SA_CONF_DIR}/redis.env"
 SA_DATA_DIR="${SA_INSTALL_DIR}/data"
 SA_SERVICE="redis"
 SA_PORT="6379"
@@ -32,9 +37,25 @@ DC_DIR="${ROOT_DIR}/02-docker"
 SEN_DIR="${ROOT_DIR}/03-sentinel"
 CLU_DIR="${ROOT_DIR}/04-cluster"
 # cluster-binary 裸机集群形态委托给 05-cluster-binary/manage-local.sh（仅操作本机节点）
-if [ "${1:-}" = "cluster-binary" ]; then
-    shift
-    exec bash "${ROOT_DIR}/05-cluster-binary/manage-local.sh" ${1+"$@"}
+# 兼容 -y/--yes 出现在 cluster-binary 之前的情况（全局标志可放在任意位置）
+CB_FIRST=""
+for _arg in "$@"; do
+    case "${_arg}" in
+        -y|--yes) continue ;;
+        *)        CB_FIRST="${_arg}"; break ;;
+    esac
+done
+if [ "${CB_FIRST}" = "cluster-binary" ]; then
+    CB_ARGS=()
+    _removed=0
+    for _arg in "$@"; do
+        if [ "${_removed}" -eq 0 ] && [ "${_arg}" = "cluster-binary" ]; then
+            _removed=1
+            continue
+        fi
+        CB_ARGS+=("${_arg}")
+    done
+    exec bash "${ROOT_DIR}/05-cluster-binary/manage-local.sh" ${CB_ARGS[@]+"${CB_ARGS[@]}"}
 fi
 
 ASSUME_YES=0   # -y 标志：1 表示跳过破坏性动作确认
@@ -56,8 +77,9 @@ assert_docker() {
 
 compose() {
     # 用法：compose <compose目录> <compose子命令...>
+    # 清除当前进程可能残留的 REDIS_PASS，确保 02-docker 从 .env 读取最新密码
     local dir="$1"; shift
-    (cd "${dir}" && docker compose "$@")
+    (cd "${dir}" && env -u REDIS_PASS docker compose "$@")
 }
 
 confirm_or_exit() {
@@ -80,6 +102,110 @@ wait_healthy() {
         sleep 1
     done
     return 1
+}
+
+# ---------- 密码与配置文件通用工具 ----------
+gen_random_password() {  # 生成 20 位字母数字随机密码（避免特殊字符破坏配置/systemd 解析）
+    local pw
+    while :; do
+        pw="$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-20)"
+        case "${pw}" in
+            *[A-Za-z]*[0-9]*|*[0-9]*[A-Za-z]*) printf '%s\n' "${pw}"; return 0 ;;
+        esac
+    done
+}
+
+validate_redis_password() {
+    local pw="$1"
+    [ "${#pw}" -ge 8 ] || error "新密码长度至少 8 位，请使用强口令"
+    printf '%s' "${pw}" | grep -Eq '^[A-Za-z0-9._@%+=:,/-]+$' \
+        || error "新密码仅支持字母/数字/._@%+=:,/-（避免空格、|、&、#、引号等特殊字符）"
+}
+
+resolve_new_password() {  # $1=命令行新密码（可空）；为空回退 REDIS_NEW_PASS，再为空则随机生成
+    local given="${1:-${REDIS_NEW_PASS:-}}"
+    if [ -n "${given}" ]; then
+        validate_redis_password "${given}"
+        printf '%s\n' "${given}"
+    else
+        gen_random_password
+    fi
+}
+
+env_val() {  # $1=key $2=file
+    [ -f "$2" ] || return 0
+    grep -E "^$1=" "$2" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' || true
+}
+
+set_conf_line() {  # $1=file $2=匹配行正则 $3=替换后的完整行（原地改写，保留 inode/属主/权限）
+    local file="$1" pattern="$2" replacement="$3" tmp
+    [ -f "${file}" ] || error "配置文件不存在：${file}"
+    tmp="$(mktemp)"
+    awk -v pat="${pattern}" -v repl="${replacement}" '
+        $0 ~ pat && !done { print repl; done = 1; next }
+        { print }
+        END { if (!done) print repl }
+    ' "${file}" > "${tmp}"
+    cat "${tmp}" > "${file}"
+    rm -f "${tmp}"
+}
+
+write_env_file() {  # $1=文件 $2=password（写入 REDIS_PASS 与 REDISCLI_AUTH，0600 root:root）
+    local file="$1" pw="$2" tmp
+    tmp="${file}.tmp.$$"
+    (
+        umask 077
+        {
+            echo "# Redis 运行凭据（root 0600；供 manage.sh 与运维脚本使用，勿提交仓库）"
+            printf 'REDIS_PASS=%s\n' "${pw}"
+            printf 'REDISCLI_AUTH=%s\n' "${pw}"
+        } > "${tmp}"
+    )
+    chown root:root "${tmp}" 2>/dev/null || true
+    chmod 0600 "${tmp}"
+    mv -f "${tmp}" "${file}"
+}
+
+sa_saved_password() {
+    local pw=""
+    if [ -f "${SA_ENV_FILE}" ]; then
+        pw="$(env_val REDISCLI_AUTH "${SA_ENV_FILE}")"
+        [ -n "${pw}" ] || pw="$(env_val REDIS_PASS "${SA_ENV_FILE}")"
+    fi
+    if [ -z "${pw}" ] && [ -f "${SA_CONF_FILE}" ]; then
+        pw="$(awk '/^[[:space:]]*requirepass[[:space:]]/{print $2; exit}' "${SA_CONF_FILE}" 2>/dev/null | tr -d '\r' || true)"
+    fi
+    printf '%s' "${pw}"
+}
+
+dc_saved_password() {
+    env_val REDIS_PASS "${DC_DIR}/.env"
+}
+
+sen_saved_password() {
+    local f pw=""
+    for f in "${SEN_DIR}/conf/master.conf" "${SEN_DIR}/conf/replica1.conf" "${SEN_DIR}/conf/replica2.conf"; do
+        if [ -f "${f}" ]; then
+            pw="$(awk '/^[[:space:]]*requirepass[[:space:]]/{print $2; exit}' "${f}" 2>/dev/null | tr -d '\r' || true)"
+            [ -n "${pw}" ] && break
+        fi
+    done
+    printf '%s' "${pw}"
+}
+
+clu_saved_password() {
+    local f pw=""
+    for f in "${CLU_DIR}"/conf/node-*.conf; do
+        if [ -f "${f}" ]; then
+            pw="$(awk '/^[[:space:]]*requirepass[[:space:]]/{print $2; exit}' "${f}" 2>/dev/null | tr -d '\r' || true)"
+            [ -n "${pw}" ] && break
+        fi
+    done
+    printf '%s' "${pw}"
+}
+
+docker_ping() {  # $1=容器名 $2=密码；输出 PONG 或空
+    docker exec "$1" redis-cli -a "$2" --no-auth-warning ping 2>/dev/null | tr -d '\r' || true
 }
 
 wait_ping() {
@@ -163,23 +289,38 @@ Redis 一键运维脚本 manage.sh
 动作矩阵（Y 支持 / - 不适用）：
   动作                 standalone  docker  sentinel  cluster   说明
   -------------------  ----------  ------  --------  --------  ----------------------------------------
-  deploy                   Y        Y        Y        Y      从零一键部署（cluster 可选传宿主机IP）
+  deploy                   Y        Y        Y        Y      从零一键部署（cluster 可选传宿主机IP；默认随机密码）
   status                   Y        Y        Y        Y      查看运行/复制/集群状态与拓扑
   start|stop|restart       Y        Y        Y        Y      启动/停止/重启（standalone 走 systemctl）
+  show-password            Y        Y        Y        Y      查看当前保存的 Redis 密码
+  change-password [新密码] Y        Y        Y        Y      已知旧密码时在线修改（省略新密码则随机生成，需确认或 -y）
+  reset-password [新密码]  Y        Y        Y        Y      忘记旧密码时重写配置并重启（省略则随机生成，破坏性需确认/-y）
   failover                 -        -        Y        Y      手动故障转移（破坏性，需确认或 -y）
   backup [目录]            Y        Y        Y        Y      BGSAVE 在线备份（默认 ./backup-时间戳）
   upgrade <版本>           Y        Y        Y        Y      升级（破坏性，需确认或 -y；版本如 8.12.2）
   verify                   Y        Y        Y        Y      status + 完整健康断言
+
+部署密码：
+  - 未指定 REDIS_PASS 时自动生成 20 位随机密码并打印/写入对应配置或凭据文件；
+  - 指定密码：REDIS_PASS='你的强密码' ./manage.sh <形态> deploy
+  - 密码仅支持字母/数字/._@%+=:,/-，长度至少 8 位
+  - cluster-binary（裸机二进制集群）同样支持 show-password / change-password / reset-password，
+    由 05-cluster-binary/manage-local.sh 在本机执行（三台节点需依次执行相同操作）
 
 特殊参数：
   sentinel failover        无参数：哨兵对 mymaster 发起切换并验证新主
   cluster failover <端口>  端口取 7000-7005：指定主节点的从库执行 cluster failover 接管
   cluster deploy [IP]      多网卡机器建议显式传入宿主机 IP
   upgrade <版本>           版本号格式 X.Y 或 X.Y.Z（docker 形态即镜像 tag）
+  change-password [新密码] 省略新密码则随机生成；旧密码无法认证时请改用 reset-password
+  reset-password [新密码]  不校验旧密码；重写配置并重启服务/容器，可用 -y 免确认
 
 示例：
-  ./manage.sh cluster deploy                    # 一键部署 3 主 3 从集群
-  ./manage.sh cluster deploy 192.168.1.100      # 显式指定宿主机 IP
+  ./manage.sh cluster deploy                    # 一键部署 3 主 3 从集群（随机密码）
+  REDIS_PASS='Str0ngPass_2026' ./manage.sh cluster deploy 192.168.1.100  # 指定密码部署
+  ./manage.sh standalone show-password          # 查看当前密码
+  ./manage.sh cluster change-password 'NewPass_2026' -y  # 集群在线修改密码
+  ./manage.sh sentinel reset-password -y        # 忘记密码时重置为随机密码并重启
   ./manage.sh sentinel failover                 # 哨兵手动切换（交互确认）
   ./manage.sh cluster failover 7000 -y          # 让 7000 主节点的从库接管（免确认）
   ./manage.sh <形态> backup /data/bak          # 备份到指定目录（如 cluster backup /data/bak）
@@ -200,13 +341,8 @@ cmd_deploy() {
             ;;
         docker)
             assert_docker
-            info "docker：02-docker 目录执行 docker compose up -d ..."
-            compose "${DC_DIR}" up -d
-            info "等待容器 redis-standalone 变为 healthy（最多 90 秒）..."
-            wait_healthy redis-standalone 90 || error "容器未在 90 秒内变为 healthy，请排查 docker logs redis-standalone"
-            local p
-            p="$(docker exec redis-standalone redis-cli -a "${REDIS_PASS}" --no-auth-warning ping 2>/dev/null || true)"
-            [ "${p}" = "PONG" ] || error "部署后 redis-cli ping 未返回 PONG"
+            info "docker：调用 02-docker/deploy.sh（默认随机密码或指定 REDIS_PASS）..."
+            bash "${DC_DIR}/deploy.sh"
             ok "docker 部署完成（redis-standalone healthy，ping PONG）"
             ;;
         sentinel)
@@ -316,6 +452,323 @@ cmd_svc() {
             compose "${CLU_DIR}" "${ACTION}" || error "docker compose ${ACTION} 失败：若容器尚未创建，请先执行 ./manage.sh cluster deploy"
             ok "cluster ${ACTION} 完成"
             ;;
+    esac
+}
+
+# ============================ 密码管理动作 ============================
+sa_ping_pass() {
+    local pass="$1"
+    REDISCLI_AUTH="${pass}" "${SA_CLI}" -p "${SA_PORT}" --no-auth-warning ping 2>/dev/null | tr -d '\r' || true
+}
+
+sa_change_password() {
+    local new="$1" old p
+    assert_root
+    [ -x "${SA_CLI}" ] || error "未找到 ${SA_CLI}，请先执行 ./manage.sh standalone deploy"
+    [ -f "${SA_CONF_FILE}" ] || error "未检测到 ${SA_CONF_FILE}，请先执行 ./manage.sh standalone deploy"
+    old="${REDIS_PASS:-$(sa_saved_password)}"
+    [ -n "${old}" ] || error "未找到当前密码；请使用 ./manage.sh standalone reset-password 重置"
+    p="$(sa_ping_pass "${old}")"
+    [ "${p}" = "PONG" ] || error "当前密码无法认证（可用 reset-password 重置）"
+    REDISCLI_AUTH="${old}" "${SA_CLI}" -p "${SA_PORT}" --no-auth-warning config set requirepass "${new}" >/dev/null \
+        || error "CONFIG SET requirepass 失败"
+    p="$(sa_ping_pass "${new}")"
+    [ "${p}" = "PONG" ] || error "修改后新密码验证失败，请检查 Redis 状态"
+    set_conf_line "${SA_CONF_FILE}" '^[[:space:]]*requirepass[[:space:]]' "requirepass ${new}"
+    write_env_file "${SA_ENV_FILE}" "${new}"
+    REDIS_PASS="${new}"
+    ok "standalone 密码已在线修改（无需重启）"
+    echo "  新密码：${new}"
+    echo "  已同步写入：${SA_CONF_FILE}、${SA_ENV_FILE}"
+}
+
+sa_reset_password() {
+    local new="$1" i p
+    assert_root
+    [ -f "${SA_CONF_FILE}" ] || error "未检测到 ${SA_CONF_FILE}，请先执行 ./manage.sh standalone deploy"
+    set_conf_line "${SA_CONF_FILE}" '^[[:space:]]*requirepass[[:space:]]' "requirepass ${new}"
+    write_env_file "${SA_ENV_FILE}" "${new}"
+    info "重启 redis 服务使新密码生效..."
+    systemctl restart redis || error "systemctl restart redis 失败，请排查 journalctl -u redis"
+    for i in $(seq 1 30); do
+        p="$(sa_ping_pass "${new}")"
+        if [ "${p}" = "PONG" ]; then break; fi
+        sleep 1
+    done
+    [ "${p}" = "PONG" ] || error "重置后 redis 未在 30 秒内返回 PONG，请排查 journalctl -u redis"
+    REDIS_PASS="${new}"
+    ok "standalone 密码已重置并重启生效"
+    echo "  新密码：${new}"
+    echo "  已同步写入：${SA_CONF_FILE}、${SA_ENV_FILE}"
+}
+
+dc_change_password() {
+    local new="$1" old p
+    assert_docker
+    old="${REDIS_PASS:-$(dc_saved_password)}"
+    [ -n "${old}" ] || error "未找到当前密码；请使用 ./manage.sh docker reset-password 重置"
+    p="$(docker_ping redis-standalone "${old}")"
+    [ "${p}" = "PONG" ] || error "当前密码无法认证（可用 reset-password 重置；redis-standalone 是否在运行？）"
+    write_env_file "${DC_DIR}/.env" "${new}"
+    info "按新密码重建 redis-standalone 容器（数据卷 redis-data 保留）..."
+    compose "${DC_DIR}" up -d --force-recreate || error "docker compose up -d --force-recreate 失败"
+    wait_healthy redis-standalone 90 || error "重建后容器未在 90 秒内变为 healthy，请排查 docker logs redis-standalone"
+    p="$(docker_ping redis-standalone "${new}")"
+    [ "${p}" = "PONG" ] || error "修改后新密码验证失败，请排查 docker logs redis-standalone"
+    REDIS_PASS="${new}"
+    ok "docker 密码已修改并重建容器生效"
+    echo "  新密码：${new}"
+    echo "  已写入：${DC_DIR}/.env（0600）"
+}
+
+dc_reset_password() {
+    local new="$1" p
+    assert_docker
+    if [ ! -f "${DC_DIR}/.env" ] && ! docker inspect redis-standalone >/dev/null 2>&1; then
+        error "未检测到已部署的 redis-standalone，请先执行 ./manage.sh docker deploy"
+    fi
+    write_env_file "${DC_DIR}/.env" "${new}"
+    info "按新密码重建 redis-standalone 容器（无需旧密码，数据卷 redis-data 保留）..."
+    compose "${DC_DIR}" up -d --force-recreate || error "docker compose up -d --force-recreate 失败"
+    wait_healthy redis-standalone 90 || error "重置后容器未在 90 秒内变为 healthy，请排查 docker logs redis-standalone"
+    p="$(docker_ping redis-standalone "${new}")"
+    [ "${p}" = "PONG" ] || error "重置后新密码验证失败，请排查 docker logs redis-standalone"
+    REDIS_PASS="${new}"
+    ok "docker 密码已重置并重建容器生效"
+    echo "  新密码：${new}"
+    echo "  已写入：${DC_DIR}/.env（0600）"
+}
+
+sen_conf_files_exist() {
+    local n
+    for n in master replica1 replica2; do
+        [ -f "${SEN_DIR}/conf/${n}.conf" ] || return 1
+    done
+    for n in 1 2 3; do
+        [ -f "${SEN_DIR}/conf/sentinel${n}.conf" ] || return 1
+    done
+}
+
+sen_update_conf_files() {
+    local new="$1" f n
+    for f in master replica1 replica2; do
+        set_conf_line "${SEN_DIR}/conf/${f}.conf" '^[[:space:]]*requirepass[[:space:]]' "requirepass ${new}"
+        set_conf_line "${SEN_DIR}/conf/${f}.conf" '^[[:space:]]*masterauth[[:space:]]' "masterauth ${new}"
+    done
+    for n in 1 2 3; do
+        set_conf_line "${SEN_DIR}/conf/sentinel${n}.conf" \
+            "^[[:space:]]*sentinel auth-pass ${MASTER_NAME}[[:space:]]" \
+            "sentinel auth-pass ${MASTER_NAME} ${new}"
+    done
+}
+
+sen_wait_replication() {  # $1=密码 $2=最长秒数；主节点 connected_slaves>=2 且三节点 PONG
+    local pass="$1" max="${2:-60}" i mhost slaves p c ok
+    for i in $(seq 1 "${max}"); do
+        ok=1
+        for c in redis-master redis-replica1 redis-replica2; do
+            p="$(docker_ping "${c}" "${pass}")"
+            [ "${p}" = "PONG" ] || ok=0
+        done
+        if [ "${ok}" -eq 1 ]; then
+            mhost="$(sentinel_addr | sed -n '1p')"
+            [ -n "${mhost}" ] || mhost="redis-master"
+            slaves="$(docker exec "${mhost}" redis-cli -a "${pass}" --no-auth-warning info replication 2>/dev/null \
+                | tr -d '\r' | awk -F: '/^connected_slaves:/{print $2}' || true)"
+            case "${slaves:-}" in
+                ''|*[!0-9]*) slaves=0 ;;
+            esac
+            if [ "${slaves}" -ge 2 ]; then return 0; fi
+        fi
+        sleep 1
+    done
+    return 1
+}
+
+sen_change_password() {
+    local new="$1" old c s p
+    assert_docker
+    sen_conf_files_exist || error "03-sentinel 配置不完整，请先执行 ./manage.sh sentinel deploy"
+    old="${REDIS_PASS:-$(sen_saved_password)}"
+    [ -n "${old}" ] || error "未找到当前密码；请使用 ./manage.sh sentinel reset-password 重置"
+    for c in redis-master redis-replica1 redis-replica2; do
+        p="$(docker_ping "${c}" "${old}")"
+        [ "${p}" = "PONG" ] || error "当前密码无法认证（${c}；可用 reset-password 重置）"
+    done
+    # 1) 先更新全部节点 masterauth，保证后续重连使用新密码
+    for c in redis-master redis-replica1 redis-replica2; do
+        docker exec "${c}" redis-cli -a "${old}" --no-auth-warning config set masterauth "${new}" >/dev/null \
+            || error "CONFIG SET masterauth 失败：${c}"
+    done
+    # 2) 先改主节点 requirepass，再同步哨兵 auth-pass，最后改两个副本
+    docker exec redis-master redis-cli -a "${old}" --no-auth-warning config set requirepass "${new}" >/dev/null \
+        || error "CONFIG SET requirepass 失败：redis-master"
+    for s in 1 2 3; do
+        docker exec "redis-sentinel${s}" redis-cli -p 26379 sentinel set "${MASTER_NAME}" auth-pass "${new}" >/dev/null \
+            || error "SENTINEL SET auth-pass 失败：redis-sentinel${s}"
+    done
+    for c in redis-replica1 redis-replica2; do
+        docker exec "${c}" redis-cli -a "${old}" --no-auth-warning config set requirepass "${new}" >/dev/null \
+            || error "CONFIG SET requirepass 失败：${c}"
+    done
+    sen_update_conf_files "${new}"
+    sen_wait_replication "${new}" 60 \
+        || error "密码已修改但主从复制未在 60 秒内恢复（connected_slaves 应为 2），请排查哨兵/主从日志"
+    REDIS_PASS="${new}"
+    ok "sentinel 密码已在线修改（主从 + 哨兵统一生效，无需重启）"
+    echo "  新密码：${new}"
+    echo "  已同步写入：${SEN_DIR}/conf/master.conf、replica1/2.conf、sentinel1/2/3.conf"
+}
+
+sen_reset_password() {
+    local new="$1" p
+    assert_docker
+    sen_conf_files_exist || error "03-sentinel 配置不完整，请先执行 ./manage.sh sentinel deploy"
+    info "以新密码重新生成 6 份配置并重启全部容器（无需旧密码，数据卷保留）..."
+    REDIS_PASS="${new}" bash "${SEN_DIR}/deploy.sh" || error "03-sentinel/deploy.sh 重置失败"
+    sen_wait_replication "${new}" 60 \
+        || error "重置后主从复制未在 60 秒内恢复（三节点 PONG 且 connected_slaves=2），请排查 docker logs redis-master"
+    p="$(docker exec redis-sentinel1 redis-cli -p 26379 ping 2>/dev/null | tr -d '\r' || true)"
+    [ "${p}" = "PONG" ] || error "重置后哨兵 redis-sentinel1 未就绪，请排查 docker logs redis-sentinel1"
+    REDIS_PASS="${new}"
+    ok "sentinel 密码已重置并重建全部容器生效"
+    echo "  新密码：${new}"
+    echo "  已同步写入：${SEN_DIR}/conf/master.conf、replica1/2.conf、sentinel1/2/3.conf"
+}
+
+clu_conf_files_exist() {
+    local n
+    for n in 1 2 3 4 5 6; do
+        [ -f "${CLU_DIR}/conf/node-${n}.conf" ] || return 1
+    done
+}
+
+clu_update_conf_files() {
+    local new="$1" n
+    for n in 1 2 3 4 5 6; do
+        set_conf_line "${CLU_DIR}/conf/node-${n}.conf" '^[[:space:]]*requirepass[[:space:]]' "requirepass ${new}"
+        set_conf_line "${CLU_DIR}/conf/node-${n}.conf" '^[[:space:]]*masterauth[[:space:]]' "masterauth ${new}"
+    done
+}
+
+clu_ping_node() {  # $1=节点序号 $2=密码
+    docker exec "redis-node-$1" redis-cli -p 7000 -a "$2" --no-auth-warning ping 2>/dev/null | tr -d '\r' || true
+}
+
+clu_wait_ok() {  # $1=密码 $2=最长秒数：6 节点 PONG 且 cluster_state:ok
+    local pass="$1" max="${2:-60}" i n p st ok
+    for i in $(seq 1 "${max}"); do
+        ok=1
+        for n in 1 2 3 4 5 6; do
+            p="$(clu_ping_node "${n}" "${pass}")"
+            [ "${p}" = "PONG" ] || ok=0
+        done
+        if [ "${ok}" -eq 1 ]; then
+            st="$(docker exec redis-node-1 redis-cli -p 7000 -a "${pass}" --no-auth-warning cluster info 2>/dev/null \
+                | tr -d '\r' | awk -F: '/^cluster_state:/{print $2}' || true)"
+            if [ "${st}" = "ok" ]; then return 0; fi
+        fi
+        sleep 1
+    done
+    return 1
+}
+
+clu_change_password() {
+    local new="$1" old n p
+    assert_docker
+    clu_conf_files_exist || error "04-cluster 节点配置不完整，请先执行 ./manage.sh cluster deploy"
+    old="${REDIS_PASS:-$(clu_saved_password)}"
+    [ -n "${old}" ] || error "未找到当前密码；请使用 ./manage.sh cluster reset-password 重置"
+    for n in 1 2 3 4 5 6; do
+        p="$(clu_ping_node "${n}" "${old}")"
+        [ "${p}" = "PONG" ] || error "当前密码无法认证（redis-node-${n}；可用 reset-password 重置）"
+    done
+    # 1) 全部节点先更新 masterauth；2) 再逐个更新 requirepass
+    for n in 1 2 3 4 5 6; do
+        docker exec "redis-node-${n}" redis-cli -p 7000 -a "${old}" --no-auth-warning config set masterauth "${new}" >/dev/null \
+            || error "CONFIG SET masterauth 失败：redis-node-${n}"
+    done
+    for n in 1 2 3 4 5 6; do
+        docker exec "redis-node-${n}" redis-cli -p 7000 -a "${old}" --no-auth-warning config set requirepass "${new}" >/dev/null \
+            || error "CONFIG SET requirepass 失败：redis-node-${n}"
+    done
+    clu_update_conf_files "${new}"
+    clu_wait_ok "${new}" 60 \
+        || error "密码已修改但集群未在 60 秒内恢复（6 节点 PONG 且 cluster_state:ok），请排查 docker logs redis-node-1"
+    REDIS_PASS="${new}"
+    ok "cluster 密码已在线修改（6 节点统一生效，无需重启）"
+    echo "  新密码：${new}"
+    echo "  已同步写入：${CLU_DIR}/conf/node-1..6.conf"
+}
+
+clu_reset_password() {
+    local new="$1"
+    assert_docker
+    clu_conf_files_exist || error "04-cluster 节点配置不完整，请先执行 ./manage.sh cluster deploy"
+    clu_update_conf_files "${new}"
+    info "重建全部 6 个节点容器（无需旧密码，数据卷与 nodes.conf 保留）..."
+    compose "${CLU_DIR}" up -d --force-recreate || error "docker compose up -d --force-recreate 失败"
+    clu_wait_ok "${new}" 60 \
+        || error "重置后集群未在 60 秒内恢复（6 节点 PONG 且 cluster_state:ok），请排查 docker logs redis-node-1"
+    REDIS_PASS="${new}"
+    ok "cluster 密码已重置并重建全部节点生效"
+    echo "  新密码：${new}"
+    echo "  已重置写入：${CLU_DIR}/conf/node-1..6.conf"
+}
+
+cmd_show_password() {
+    local pw="" src=""
+    case "${FORM}" in
+        standalone)
+            assert_root
+            pw="$(sa_saved_password)"
+            src="${SA_ENV_FILE} / ${SA_CONF_FILE}"
+            ;;
+        docker)
+            pw="$(dc_saved_password)"
+            src="${DC_DIR}/.env"
+            ;;
+        sentinel)
+            pw="$(sen_saved_password)"
+            src="${SEN_DIR}/conf/*.conf"
+            ;;
+        cluster)
+            pw="$(clu_saved_password)"
+            src="${CLU_DIR}/conf/node-*.conf"
+            ;;
+    esac
+    [ -n "${pw}" ] || error "未找到已保存的 Redis 密码（${FORM} 是否尚未部署？）"
+    echo "=============================================================="
+    echo "形态：${FORM}"
+    echo "密码：${pw}"
+    echo "来源：${src}"
+    if [ -n "${REDIS_PASS}" ] && [ "${REDIS_PASS}" != "${pw}" ]; then
+        echo "提示：当前环境变量 REDIS_PASS 与保存值不同，实际操作优先使用环境变量"
+    fi
+    echo "=============================================================="
+}
+
+cmd_change_password() {
+    local new
+    new="$(resolve_new_password "${PARAM1:-}")"
+    confirm_or_exit "将修改 ${FORM} 的 Redis 访问密码（旧密码失效，客户端需同步更新）"
+    case "${FORM}" in
+        standalone) sa_change_password "${new}" ;;
+        docker)     dc_change_password "${new}" ;;
+        sentinel)   sen_change_password "${new}" ;;
+        cluster)    clu_change_password "${new}" ;;
+    esac
+}
+
+cmd_reset_password() {
+    local new
+    new="$(resolve_new_password "${PARAM1:-}")"
+    confirm_or_exit "将重置 ${FORM} 的 Redis 密码并重启服务/容器（重置期间连接中断）"
+    case "${FORM}" in
+        standalone) sa_reset_password "${new}" ;;
+        docker)     dc_reset_password "${new}" ;;
+        sentinel)   sen_reset_password "${new}" ;;
+        cluster)    clu_reset_password "${new}" ;;
     esac
 }
 
@@ -696,10 +1149,31 @@ case "${FORM}" in
     *) usage; error "未知形态：${FORM}（可选 standalone|docker|sentinel|cluster|cluster-binary）" ;;
 esac
 
+# 非部署/查看/重置动作：未显式指定 REDIS_PASS 时，自动读取对应形态保存的密码
+if [ "${ACTION}" != "deploy" ] && [ "${ACTION}" != "show-password" ] && [ "${ACTION}" != "reset-password" ] && [ -z "${REDIS_PASS}" ]; then
+    case "${FORM}" in
+        standalone) REDIS_PASS="$(sa_saved_password)" ;;
+        docker)     REDIS_PASS="$(dc_saved_password)" ;;
+        sentinel)   REDIS_PASS="$(sen_saved_password)" ;;
+        cluster)    REDIS_PASS="$(clu_saved_password)" ;;
+    esac
+fi
+
+case "${ACTION}" in
+    status|verify|backup|failover|upgrade|change-password)
+        if [ -z "${REDIS_PASS}" ]; then
+            error "未找到 Redis 密码：请确认已部署，或通过 REDIS_PASS 环境变量指定当前密码（忘记密码请使用 reset-password）"
+        fi
+        ;;
+esac
+
 case "${ACTION}" in
     deploy)   cmd_deploy ;;
     status)   cmd_status ;;
     start|stop|restart) cmd_svc ;;
+    show-password)   cmd_show_password ;;
+    change-password) cmd_change_password ;;
+    reset-password)  cmd_reset_password ;;
     failover)
         case "${FORM}" in
             sentinel) cmd_sentinel_failover ;;

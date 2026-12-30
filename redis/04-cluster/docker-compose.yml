@@ -2,6 +2,8 @@
 # Redis Cluster 3 主 3 从（6 节点，单机快速部署，Compose V2）
 # 宿主端口：数据 7000-7005 / 总线 17000-17005，分别映射到 6 个容器的 7000/17000
 # 节点配置由 gen-configs.sh 依据 redis-cluster.tpl.conf 生成到 conf/node-N.conf
+# 密码说明：密码由 create-cluster.sh / gen-configs.sh 生成到 conf/node-N.conf
+#           （默认随机，manage.sh 维护）；healthcheck 从节点配置读取 requirepass
 # 多机部署（每台机器 1 个节点）：见本目录 README.md
 # =============================================================================
 # 公共节点定义（YAML 锚点，6 个服务共用）
@@ -9,12 +11,9 @@ x-redis-node: &redis-node
   image: redis:8.12.2
   restart: unless-stopped
   command: ["redis-server", "/etc/redis/redis.conf"]
-  environment:
-    # healthcheck 认证用（与 redis-cluster.tpl.conf 中 requirepass 保持一致）
-    REDIS_PASS: "${REDIS_PASS:-ChangeMe_123}"
   healthcheck:
-    # 容器内节点统一监听 7000 端口；$$ 为 compose 转义
-    test: ["CMD-SHELL", "redis-cli -p 7000 -a $$REDIS_PASS ping | grep PONG"]
+    # 容器内节点统一监听 7000 端口；从挂载的配置文件读取 requirepass 认证
+    test: ["CMD-SHELL", "PASS=$$(awk '/^[[:space:]]*requirepass[[:space:]]/{print $$2; exit}' /etc/redis/redis.conf); redis-cli -p 7000 -a \"$$PASS\" --no-auth-warning ping | grep -q PONG"]
     interval: 10s
     timeout: 5s
     retries: 5

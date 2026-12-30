@@ -1,6 +1,6 @@
 # Redis systemd 服务单元
-# install-redis.sh 会将本文件部署到 /etc/systemd/system/redis.service，
-# 并自动把 ExecStop 中的密码替换为脚本顶部 REDIS_PASS 变量的值
+# install-redis.sh 会将本文件安装到 /etc/systemd/system/redis.service；
+# 密码凭据保存在 /usr/local/redis/etc/redis.env（0600 root:root），由 manage.sh 维护
 
 [Unit]
 Description=Redis In-Memory Data Store (redis-8.12.2)
@@ -12,10 +12,7 @@ Type=notify
 User=redis
 Group=redis
 ExecStart=/usr/local/redis/bin/redis-server /usr/local/redis/etc/redis.conf
-# 停止：通过 redis-cli 发送 shutdown（优雅停机，退出前按 save 规则落盘 RDB）
-# 注意：-a 后的密码必须与 /usr/local/redis/etc/redis.conf 中 requirepass 保持一致，
-#       修改密码后需同步修改本行
-ExecStop=/usr/local/redis/bin/redis-cli -a ChangeMe_123 shutdown
+# 停止：systemd 默认发送 SIGTERM，Redis 收到后优雅落盘并退出（无需在单元中写死密码）
 # 单进程文件句柄上限（maxclients 10000 + 集群/复制开销）
 LimitNOFILE=65535
 # 进程异常退出后自动拉起

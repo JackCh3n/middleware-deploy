@@ -7,7 +7,8 @@
 set -euo pipefail
 
 # ============================ 顶部变量（按需修改） ============================
-REDIS_PASS="ChangeMe_123"          # 访问密码（与 deploy.sh 保持一致）
+# 密码：优先环境变量 REDIS_PASS，否则从 deploy.sh 生成的 conf/master.conf 读取（支持随机密码）
+REDIS_PASS="${REDIS_PASS:-}"
 MASTER_NAME="mymaster"            # 主节点名称（与 deploy.sh 保持一致）
 SENTINEL_CONTAINER="redis-sentinel1"
 OLD_MASTER="redis-master"
@@ -18,6 +19,11 @@ error() { echo "[ERROR] $*"; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${SCRIPT_DIR}"
+
+if [ -z "${REDIS_PASS}" ] && [ -f "${SCRIPT_DIR}/conf/master.conf" ]; then
+    REDIS_PASS="$(awk '/^[[:space:]]*requirepass[[:space:]]/{print $2; exit}' "${SCRIPT_DIR}/conf/master.conf" 2>/dev/null | tr -d '\r' || true)"
+fi
+[ -n "${REDIS_PASS}" ] || error "未获取到 Redis 密码：请确认已执行 deploy.sh，或通过 REDIS_PASS 环境变量指定"
 
 command -v docker >/dev/null 2>&1 || error "未安装 docker"
 

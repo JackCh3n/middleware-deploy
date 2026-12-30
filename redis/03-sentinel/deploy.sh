@@ -5,28 +5,72 @@
 #       → 打印验证命令
 # 拓扑：redis-master（6379）+ redis-replica1/2（6380/6381）
 #       + redis-sentinel1/2/3（26379/26380/26381，quorum=2）
+# 密码：未指定 REDIS_PASS 时全新部署自动生成 20 位随机密码；已存在配置则沿用；
+#       可用 REDIS_PASS='强密码' bash deploy.sh 指定；
+#       密码管理：../manage.sh sentinel show-password | change-password | reset-password
 # =============================================================================
 set -euo pipefail
 
 # ============================ 顶部变量（按需修改） ============================
-REDIS_PASS="ChangeMe_123"     # Redis 访问密码（必须修改！主/从/哨兵统一使用）
+REDIS_PASS="${REDIS_PASS:-}"  # Redis 访问密码：留空则首次部署自动随机生成，已有配置沿用
 MASTER_NAME="mymaster"       # 哨兵监控的主节点名称（客户端连接哨兵时使用）
 QUORUM=2                     # 判定客观下线所需哨兵票数（3 哨兵配 2）
 # =============================================================================
 
 info()  { echo "[INFO] $*"; }
+warn()  { echo "[WARN] $*"; }
 error() { echo "[ERROR] $*"; exit 1; }
-
-# 导出密码供 docker-compose.yml 插值（healthcheck 认证与生成的 conf 保持一致）
-export REDIS_PASS
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${SCRIPT_DIR}"
 
+CONF_DIR="${SCRIPT_DIR}/conf"
+
+gen_random_password() {  # 生成 20 位字母数字随机密码（避免特殊字符破坏配置/systemd 解析）
+    local pw
+    while :; do
+        pw="$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-20)"
+        case "${pw}" in
+            *[A-Za-z]*[0-9]*|*[0-9]*[A-Za-z]*) printf '%s\n' "${pw}"; return 0 ;;
+        esac
+    done
+}
+
+validate_redis_password() {
+    local pw="$1"
+    [ "${#pw}" -ge 8 ] || error "REDIS_PASS 长度至少 8 位，请使用强口令"
+    printf '%s' "${pw}" | grep -Eq '^[A-Za-z0-9._@%+=:,/-]+$' \
+        || error "REDIS_PASS 仅支持字母/数字/._@%+=:,/-（避免空格、|、&、#、引号等特殊字符）"
+}
+
+read_existing_password() {
+    local pw=""
+    if [ -f "${CONF_DIR}/master.conf" ]; then
+        pw="$(awk '/^[[:space:]]*requirepass[[:space:]]/{print $2; exit}' "${CONF_DIR}/master.conf" 2>/dev/null | tr -d '\r' || true)"
+    fi
+    printf '%s' "${pw}"
+}
+
 command -v docker >/dev/null 2>&1 || error "未安装 docker，请先安装 Docker 与 Compose V2 插件"
 docker compose version >/dev/null 2>&1 || error "未检测到 docker compose V2 插件"
 
-CONF_DIR="${SCRIPT_DIR}/conf"
+OLD_PASS="$(read_existing_password)"
+if [ -z "${REDIS_PASS}" ]; then
+    if [ -n "${OLD_PASS}" ]; then
+        REDIS_PASS="${OLD_PASS}"
+        info "未指定 REDIS_PASS，沿用已有配置中的密码"
+    else
+        REDIS_PASS="$(gen_random_password)"
+        info "未指定 REDIS_PASS，已自动生成 20 位随机密码"
+    fi
+fi
+validate_redis_password "${REDIS_PASS}"
+[ "${REDIS_PASS}" != "ChangeMe_123" ] || warn "当前使用示例密码 ChangeMe_123，建议部署后执行 ../manage.sh sentinel change-password 修改"
+PASS_CHANGED=0
+if [ -n "${OLD_PASS}" ] && [ "${OLD_PASS}" != "${REDIS_PASS}" ]; then
+    PASS_CHANGED=1
+fi
+
 mkdir -p "${CONF_DIR}"
 
 # ---------- 1. 生成主节点配置 ----------
@@ -97,6 +141,10 @@ done
 # ---------- 4. 启动全部容器 ----------
 info "启动全部容器（docker compose up -d）..."
 docker compose up -d
+if [ "${PASS_CHANGED}" -eq 1 ]; then
+    info "检测到密码变更，重启全部容器使新配置生效..."
+    docker compose restart
+fi
 
 # ---------- 5. 等待主从复制建立（最多 60 秒，要求 2 个副本挂载完成） ----------
 info "等待副本挂载到主节点（最多 60 秒）..."
@@ -118,6 +166,9 @@ fi
 # ---------- 6. 打印验证命令 ----------
 echo "=============================================================="
 info "部署完成！拓扑：一主（redis-master:6379）二从（redis-replica1:6380 / redis-replica2:6381）三哨兵（redis-sentinel1/2/3:26379-26381）"
+info "访问密码：${REDIS_PASS}"
+info "配置文件：${CONF_DIR}/master.conf、replica1/2.conf、sentinel1/2/3.conf"
+info "密码管理：../manage.sh sentinel show-password | change-password [新密码] | reset-password [新密码]"
 echo "=============================================================="
 echo "[INFO] 验证命令："
 echo "  # 1) 主从复制状态（应显示 role:master、connected_slaves:2）"

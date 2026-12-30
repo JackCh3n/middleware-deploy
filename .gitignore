@@ -1,3 +1,8 @@
 docs/fnos-ovs-network-incident.md
 
 dist/
+
+# Redis 运行时生成的凭据/配置（含密码，禁止提交）
+redis/02-docker/.env
+redis/03-sentinel/conf/
+redis/04-cluster/conf/

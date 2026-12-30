@@ -5,8 +5,18 @@
 #
 # 用法（三台机器分别执行，REDIS_CLUSTER_NODES 三台保持一致）：
 #   sudo REDIS_CLUSTER_NODES="redis1=IP1,redis2=IP2,redis3=IP3" \
-#        REDIS_PASS="请替换为强口令" \
 #        bash install-redis-node.sh
+#   # 指定密码（三台必须一致）：
+#   sudo REDIS_CLUSTER_NODES="redis1=IP1,redis2=IP2,redis3=IP3" \
+#        REDIS_PASS="请替换为强口令" bash install-redis-node.sh
+#
+# 密码说明：
+#   - 未指定 REDIS_PASS 且本机无已有凭据时自动生成 20 位随机密码并打印；
+#     裸机集群三台必须使用同一密码——第一台生成后，其余两台请用
+#     REDIS_PASS="<第一台输出的密码>" 执行安装（或三台统一指定 REDIS_PASS）；
+#   - 重复安装/升级沿用 /etc/redis-cluster/redis.env 中已有密码；
+#   - 密码管理：manage-local.sh 或 ../manage.sh cluster-binary 的
+#     show-password / change-password [新密码] / reset-password [新密码]（三台需依次执行）。
 #
 # 说明：
 #   - 每台机器部署 2 个 Redis 实例：默认 7000 / 7001（总线端口默认 +10000：
@@ -56,6 +66,23 @@ log_warn() { echo "[WARN] $*"; }
 die()      { echo "[ERROR] $*" >&2; exit 1; }
 
 read_env_value() { grep -E "^$1=" "$2" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' || true; }
+
+gen_random_password() {  # 生成 20 位字母数字随机密码（避免特殊字符破坏配置/systemd 解析）
+  local pw
+  while :; do
+    pw="$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-20)"
+    case "${pw}" in
+      *[A-Za-z]*[0-9]*|*[0-9]*[A-Za-z]*) printf '%s\n' "${pw}"; return 0 ;;
+    esac
+  done
+}
+
+validate_redis_password() {
+  local pw="$1"
+  [ "${#pw}" -ge 8 ] || die "REDIS_PASS 长度至少 8 位，请使用强口令"
+  printf '%s' "${pw}" | grep -Eq '^[A-Za-z0-9._@%+=:,/-]+$' \
+    || die "REDIS_PASS 仅支持字母/数字/._@%+=:,/-（避免空格、|、&、#、引号等影响配置与 systemd 解析的字符）"
+}
 
 # 已有 cluster.env 时，未显式传入节点列表/基础端口则复用上次参数
 if [ -f "${CLUSTER_ENV_FILE}" ]; then
@@ -198,21 +225,27 @@ ensure_tools() {
 
 # ---------- 2. 密码处理与已有配置复用 ----------
 mkdir -p "${CONF_DIR}"
+PASSWORD_GENERATED=0
+existing_pass=""
 if [ -f "${ENV_FILE}" ]; then
   existing_pass="$(read_env_value REDISCLI_AUTH "${ENV_FILE}")"
-  if [ -z "${REDIS_PASS}" ] && [ -n "${existing_pass}" ]; then
-    REDIS_PASS="${existing_pass}"
-    log_sub "已存在 ${ENV_FILE}，沿用现有 Redis 密码"
-  fi
+  [ -n "${existing_pass}" ] || existing_pass="$(read_env_value REDIS_PASS "${ENV_FILE}")"
+fi
+if [ -z "${existing_pass}" ] && [ -f "${CONF_DIR}/redis-${PORT1}.conf" ]; then
+  existing_pass="$(awk '/^[[:space:]]*requirepass[[:space:]]/{print $2; exit}' "${CONF_DIR}/redis-${PORT1}.conf" 2>/dev/null | tr -d '\r' || true)"
 fi
 if [ -z "${REDIS_PASS}" ]; then
-  REDIS_PASS="ChangeMe_123"
-  log_warn "未通过 REDIS_PASS 指定密码，使用默认占位密码 ChangeMe_123（三台必须一致，生产必须修改）"
+  if [ -n "${existing_pass}" ]; then
+    REDIS_PASS="${existing_pass}"
+    log_sub "已存在 ${ENV_FILE}，沿用现有 Redis 密码"
+  else
+    REDIS_PASS="$(gen_random_password)"
+    PASSWORD_GENERATED=1
+    log_info "未通过 REDIS_PASS 指定密码，已自动生成 20 位随机密码"
+  fi
 fi
-[ "${#REDIS_PASS}" -ge 8 ] || die "REDIS_PASS 长度至少 8 位，请使用强口令"
-printf '%s' "${REDIS_PASS}" | grep -Eq '^[A-Za-z0-9._@%+=:,/-]+$' \
-  || die "REDIS_PASS 仅支持字母/数字/._@%+=:,/-（避免空格、|、&、#、引号等影响配置与 systemd 解析的字符）"
-[ "${REDIS_PASS}" != "ChangeMe_123" ] || log_warn "当前仍在使用示例密码 ChangeMe_123，生产环境请在三台统一修改后重装/重启"
+validate_redis_password "${REDIS_PASS}"
+[ "${REDIS_PASS}" != "ChangeMe_123" ] || log_warn "当前仍在使用示例密码 ChangeMe_123，建议安装后执行 ./manage.sh cluster-binary change-password 修改"
 
 # ---------- 3. 停旧服务、检查端口 ----------
 for port in "${PORT1}" "${PORT2}"; do
@@ -359,12 +392,16 @@ if [ -n "$(find "${DATA_ROOT}" -mindepth 2 -maxdepth 2 -type f -name 'nodes.conf
 fi
 
 log_info "步骤 3/5：生成 Redis 配置与运行用户环境..."
-# redis.env（仅 root 可读，systemd EnvironmentFile 读取 REDISCLI_AUTH 供 ExecStop 使用）
+# redis.env（仅 root 可读，供 manage-local / create-cluster / verify 读取密码；systemd 停止由 SIGTERM 优雅处理）
 ENV_TMP="${ENV_FILE}.tmp.$$"
-{
-  printf '# Redis Cluster 运行环境（systemd ExecStop 认证使用，勿泄露）\n'
-  printf 'REDISCLI_AUTH=%s\n' "${REDIS_PASS}"
-} > "${ENV_TMP}"
+(
+  umask 077
+  {
+    printf '# Redis Cluster 凭据文件（root 0600；供 manage-local/create-cluster/verify 读取，勿泄露）\n'
+    printf 'REDIS_PASS=%s\n' "${REDIS_PASS}"
+    printf 'REDISCLI_AUTH=%s\n' "${REDIS_PASS}"
+  } > "${ENV_TMP}"
+)
 chown root:root "${ENV_TMP}"; chmod 0600 "${ENV_TMP}"
 mv -f "${ENV_TMP}" "${ENV_FILE}"
 
@@ -449,10 +486,15 @@ fi
 echo "=============================================================="
 log_info "Redis ${REDIS_VER} 集群节点安装完成：${NODE_NAME}（${NODE_IP}）"
 log_info "本机实例：${NODE_IP}:${PORT1} / ${NODE_IP}:${PORT2}（总线 ${BUS1}/${BUS2}）"
+log_info "访问密码：${REDIS_PASS}（已保存 ${ENV_FILE}，0600）"
+if [ "${PASSWORD_GENERATED}" -eq 1 ]; then
+  log_warn "本机自动生成了随机密码；其余两台节点安装时必须指定同一个 REDIS_PASS='${REDIS_PASS}'，否则三台密码不一致将无法建群"
+fi
 log_info "二进制：${INSTALL_DIR}/bin；配置：${CONF_DIR}/redis-${PORT1}.conf、redis-${PORT2}.conf"
 log_info "数据：${DATA_ROOT}/${PORT1}、${DATA_ROOT}/${PORT2}；日志：${LOG_DIR}"
+log_info "密码管理（三台需依次执行）：./manage.sh cluster-binary show-password | change-password [新密码] | reset-password [新密码]"
 log_info "后续步骤："
-log_info "  1) 在其余两台节点执行相同安装命令（REDIS_CLUSTER_NODES 三台一致）；"
+log_info "  1) 在其余两台节点执行相同安装命令（REDIS_CLUSTER_NODES 与 REDIS_PASS 三台一致）；"
 log_info "  2) 三台全部完成后，在任意一台执行：bash ${SCRIPT_DIR}/create-cluster.sh";
 log_info "  3) 建群完成后执行验证：bash ${SCRIPT_DIR}/verify.sh"
 log_warn "当前默认无 TLS，仅适用于隔离内网；生产请限制 ${PORT1}/${PORT2}/${BUS1}/${BUS2} 来源、修改默认口令并评估启用 TLS/ACL"
