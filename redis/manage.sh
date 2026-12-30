@@ -228,6 +228,19 @@ bm_cli_run() {  # host port pass [redis-cli 参数...]；返回 stdout+stderr（
     "${SEN_BM_CLI}" "${args[@]}" "$@" 2>&1 | tr -d '\r'
 }
 
+bm_sentinel_ping_detail() {  # $1=哨兵 requirepass；合并 stdout/stderr 成单行诊断（NOAUTH/WRONGPASS 等）
+    bm_cli_run 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "$1" ping 2>/dev/null \
+        | tr '\n' ' ' | sed 's/[[:space:]][[:space:]]*/ /g; s/^ //; s/ $//'
+}
+
+bm_sentinel_auth_hint() {  # $1=诊断文本；运行中哨兵仍用旧密码时给出重启提示
+    case "$1" in
+        *NOAUTH*|*WRONGPASS*|*"AUTH failed"*|*"invalid password"*)
+            echo "  提示：运行中的哨兵未接受配置文件里的 requirepass（常见于改密后哨兵进程未重启）；请先确认三台数据节点都已改用新密码，再逐台执行：systemctl restart ${SEN_BM_SENTINEL_SERVICE}"
+            ;;
+    esac
+}
+
 bm_wait_local_ping() {  # $1=密码 $2=最长秒数
     local pass="$1" max="${2:-30}" i out
     for i in $(seq 1 "${max}"); do
@@ -286,7 +299,10 @@ set_conf_line() {  # $1=file $2=匹配行正则 $3=替换后的完整行（原�
     [ -f "${file}" ] || error "配置文件不存在：${file}"
     tmp="$(mktemp)"
     awk -v pat="${pattern}" -v repl="${replacement}" '
-        $0 ~ pat && !done { print repl; done = 1; next }
+        $0 ~ pat {
+            if (!done) { print repl; done = 1 }
+            next
+        }
         { print }
         END { if (!done) print repl }
     ' "${file}" > "${tmp}"
@@ -844,7 +860,7 @@ bm_show_password() {
 bm_status() {
     assert_root_bm
     [ -x "${SEN_BM_CLI}" ] || error "未找到 ${SEN_BM_CLI}，请确认已按 deploy-node.sh 安装 Redis 二进制"
-    local act_r act_s dpw sp p sping mname addr mhost mport sm fl ns nos mp rinfo role link
+    local act_r act_s dpw sp p sping sdiag mname addr mhost mport sm fl ns nos mp rinfo role link
     dpw="${REDIS_PASS:-$(bm_redis_password)}"
     sp="$(bm_sentinel_own_password)"
     act_r="$(systemctl is-active "${SEN_BM_REDIS_SERVICE}" 2>/dev/null || true)"
@@ -861,6 +877,11 @@ bm_status() {
     fi
     sping="$(bm_cli_out 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "${sp}" ping 2>/dev/null || true)"
     echo "  本机哨兵 redis-cli ping → ${sping:-FAIL}"
+    if [ "${sping}" != "PONG" ]; then
+        sdiag="$(bm_sentinel_ping_detail "${sp}")"
+        [ -n "${sdiag}" ] && echo "  哨兵认证/响应详情 → ${sdiag}"
+        bm_sentinel_auth_hint "${sdiag}"
+    fi
     if [ "${sping}" = "PONG" ]; then
         mname="${SEN_BM_MASTER_NAME}"
         addr="$(bm_cli_out 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "${sp}" --raw sentinel get-master-addr-by-name "${mname}" 2>/dev/null || true)"
@@ -880,13 +901,13 @@ bm_status() {
     [ "${act_r}" = "active" ] || error "redis 服务非 active（当前：${act_r:-unknown}）"
     [ "${p}" = "PONG" ] || error "本机数据节点 redis-cli ping 未返回 PONG（密码不匹配或服务未就绪？）"
     [ "${act_s}" = "active" ] || error "redis-sentinel 服务非 active（当前：${act_s:-unknown}；密码维护期间已停止时属预期，三台完成后请启动）"
-    [ "${sping}" = "PONG" ] || error "本机哨兵 redis-cli ping 未返回 PONG（哨兵 requirepass 不匹配或服务未就绪？）"
+    [ "${sping}" = "PONG" ] || error "本机哨兵 redis-cli ping 未返回 PONG（哨兵 requirepass 与运行进程不一致或服务未就绪；若配置文件已是新密码请重启 ${SEN_BM_SENTINEL_SERVICE}）"
     ok "sentinel（etc-redis）状态正常：数据节点 active+PONG，哨兵 active+PONG"
 }
 
 bm_svc() {
     assert_root_bm
-    local sp
+    local sp sdiag
     sp="$(bm_sentinel_own_password)"
     case "${ACTION}" in
         start)
@@ -897,8 +918,12 @@ bm_svc() {
             sp="$(bm_sentinel_own_password)"
             info "systemctl start ${SEN_BM_SENTINEL_SERVICE} ..."
             systemctl start "${SEN_BM_SENTINEL_SERVICE}" || error "systemctl start ${SEN_BM_SENTINEL_SERVICE} 失败"
-            bm_wait_sentinel_ping "${sp}" 30 \
-                || error "哨兵启动后 30 秒内未返回 PONG，请排查 journalctl -u ${SEN_BM_SENTINEL_SERVICE}"
+            if ! bm_wait_sentinel_ping "${sp}" 30; then
+                sdiag="$(bm_sentinel_ping_detail "${sp}")"
+                [ -n "${sdiag}" ] && echo "  哨兵认证/响应详情 → ${sdiag}"
+                bm_sentinel_auth_hint "${sdiag}"
+                error "哨兵启动后 30 秒内未返回 PONG，请排查 journalctl -u ${SEN_BM_SENTINEL_SERVICE}"
+            fi
             ;;
         stop)
             info "systemctl stop ${SEN_BM_SENTINEL_SERVICE} ..."
@@ -914,8 +939,12 @@ bm_svc() {
             sp="$(bm_sentinel_own_password)"
             info "systemctl restart ${SEN_BM_SENTINEL_SERVICE} ..."
             systemctl restart "${SEN_BM_SENTINEL_SERVICE}" || error "systemctl restart ${SEN_BM_SENTINEL_SERVICE} 失败"
-            bm_wait_sentinel_ping "${sp}" 30 \
-                || error "哨兵重启后 30 秒内未返回 PONG，请排查 journalctl -u ${SEN_BM_SENTINEL_SERVICE}"
+            if ! bm_wait_sentinel_ping "${sp}" 30; then
+                sdiag="$(bm_sentinel_ping_detail "${sp}")"
+                [ -n "${sdiag}" ] && echo "  哨兵认证/响应详情 → ${sdiag}"
+                bm_sentinel_auth_hint "${sdiag}"
+                error "哨兵重启后 30 秒内未返回 PONG，请排查 journalctl -u ${SEN_BM_SENTINEL_SERVICE}"
+            fi
             ;;
     esac
     sleep 1
@@ -1020,7 +1049,7 @@ bm_reset_password() {
 }
 
 bm_verify_assertions() {
-    local act_r act_s dpw sp p sping sm ns nos fl addr mhost mport mp mrole mslaves
+    local act_r act_s dpw sp p sping sdiag sm ns nos fl addr mhost mport mp mrole mslaves
     dpw="${REDIS_PASS:-$(bm_redis_password)}"
     sp="$(bm_sentinel_own_password)"
     act_r="$(systemctl is-active "${SEN_BM_REDIS_SERVICE}" 2>/dev/null || echo inactive)"
@@ -1030,6 +1059,12 @@ bm_verify_assertions() {
     act_s="$(systemctl is-active "${SEN_BM_SENTINEL_SERVICE}" 2>/dev/null || echo inactive)"
     assert_eq "active" "${act_s}" "redis-sentinel.service 为 active"
     sping="$(bm_cli_out 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "${sp}" ping 2>/dev/null || echo FAIL)"
+    if [ "${sping}" != "PONG" ]; then
+        sdiag="$(bm_sentinel_ping_detail "${sp}")"
+        echo "[HINT] 本机哨兵认证/响应详情：${sdiag:-无输出}"
+        bm_sentinel_auth_hint "${sdiag}"
+        error "本机哨兵 ping 未返回 PONG，无法继续获取 sentinel master 状态（若配置文件已是新密码请重启 ${SEN_BM_SENTINEL_SERVICE} 后重试）"
+    fi
     assert_eq "PONG" "${sping}" "本机哨兵 ping 返回 PONG"
     sm="$(bm_cli_out 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "${sp}" --raw sentinel master "${SEN_BM_MASTER_NAME}" 2>/dev/null || true)"
     [ -n "${sm}" ] || error "无法获取 sentinel master ${SEN_BM_MASTER_NAME} 输出"

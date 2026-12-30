@@ -176,7 +176,8 @@ systemctl start redis-sentinel
 - 本机执行时同步更新 `/etc/redis/redis.conf` 的 `requirepass`/`masterauth` 与 `/etc/redis/sentinel.conf` 的 `requirepass`/`sentinel auth-pass`，先把原文件备份为 `*.bak-<时间戳>`（0600）再原地改写（保留属主/权限），随后 `systemctl restart redis` 并验证新密码返回 PONG；哨兵保持停止，需在三台全部完成后人工启动；
 - 三台哨兵全部停止期间不会因密码切换触发误切换；三台数据节点都切到新密码后主从复制自动恢复（可在当前主库执行 `info replication` 确认 `connected_slaves:2`、从库 `master_link_status:up`）；启动哨兵后 `verify` 校验 `num-slaves=2`、`num-other-sentinels=2` 与主库 `connected_slaves=2`；
 - 裸机布局下 `change-password`/`reset-password` **不接受省略新密码**（避免每台随机生成不同密码）；若检测到 `/etc/redis/sentinel.conf`，`manage.sh standalone change-password|reset-password` 会拒绝执行，防止把哨兵节点误当 standalone 只改本机数据节点；
-- 启动哨兵后 `sentinel.conf` 会被 Sentinel 自行改写，属正常现象；不要手工删除其中的 `known-replica`/`known-sentinel`/`myid`/epoch 行。
+- 启动哨兵后 `sentinel.conf` 会被 Sentinel 自行改写，属正常现象；不要手工删除其中的 `known-replica`/`known-sentinel`/`myid`/epoch 行；
+- 若启动哨兵后 `status`/`verify` 报本机哨兵 `NOAUTH Authentication required.`（诊断详情含 `AUTH failed: WRONGPASS...`），常见原因是运行中的 `redis-sentinel` 进程仍在用旧密码（配置文件已是新密码但进程未重启）：先确认三台数据节点都已切到新密码，再逐台执行 `systemctl restart redis-sentinel` 后重试 `verify`；脚本会检查并提示该处理。另可用 `grep -nE '^[[:space:]]*(requirepass|sentinel[[:space:]]+auth-pass)' /etc/redis/redis.conf /etc/redis/sentinel.conf` 确认没有残留的旧 `requirepass` 重复行（脚本改密时会自动合并该字段的重复行）。
 
 ### 4.4 04-cluster —— 3 主 3 从集群
 
