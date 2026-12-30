@@ -173,11 +173,14 @@ systemctl start redis-sentinel
 说明：
 
 - 改密前脚本检查本机 `redis-sentinel.service` 为 `inactive`，并探测本机 `sentinel.conf` 中 `sentinel known-sentinel` 记录的对端哨兵端口；发现任意哨兵仍在线直接拒绝，不会先改一半；
-- 本机执行时同步更新 `/etc/redis/redis.conf` 的 `requirepass`/`masterauth` 与 `/etc/redis/sentinel.conf` 的 `requirepass`/`sentinel auth-pass`，先把原文件备份为 `*.bak-<时间戳>`（0600）再原地改写（保留属主/权限），随后 `systemctl restart redis` 并验证新密码返回 PONG；哨兵保持停止，需在三台全部完成后人工启动；
+- 本机执行时同步更新 `/etc/redis/redis.conf` 的 `requirepass`/`masterauth` 与 `/etc/redis/sentinel.conf` 的 `requirepass`/`sentinel auth-pass`；Redis Sentinel 运行时会改写 `sentinel.conf` 并追加 `user default ... #<密码哈希> ...` 的 ACL 行，启动加载时该行会覆盖 `requirepass`，因此脚本也会同步把该 ACL 行中的密码哈希（SHA256）更新为新密码哈希；先备份原文件为 `*.bak-<时间戳>`（0600）再原地改写（保留属主/权限），随后 `systemctl restart redis` 并验证新密码返回 PONG；哨兵保持停止，需在三台全部完成后人工启动；
 - 三台哨兵全部停止期间不会因密码切换触发误切换；三台数据节点都切到新密码后主从复制自动恢复（可在当前主库执行 `info replication` 确认 `connected_slaves:2`、从库 `master_link_status:up`）；启动哨兵后 `verify` 校验 `num-slaves=2`、`num-other-sentinels=2` 与主库 `connected_slaves=2`；
 - 裸机布局下 `change-password`/`reset-password` **不接受省略新密码**（避免每台随机生成不同密码）；若检测到 `/etc/redis/sentinel.conf`，`manage.sh standalone change-password|reset-password` 会拒绝执行，防止把哨兵节点误当 standalone 只改本机数据节点；
-- 启动哨兵后 `sentinel.conf` 会被 Sentinel 自行改写，属正常现象；不要手工删除其中的 `known-replica`/`known-sentinel`/`myid`/epoch 行；
-- 若启动哨兵后 `status`/`verify` 报本机哨兵 `NOAUTH Authentication required.`（诊断详情含 `AUTH failed: WRONGPASS...`），常见原因是运行中的 `redis-sentinel` 进程仍在用旧密码（配置文件已是新密码但进程未重启）：先确认三台数据节点都已切到新密码，再逐台执行 `systemctl restart redis-sentinel` 后重试 `verify`；脚本会检查并提示该处理。另可用 `grep -nE '^[[:space:]]*(requirepass|sentinel[[:space:]]+auth-pass)' /etc/redis/redis.conf /etc/redis/sentinel.conf` 确认没有残留的旧 `requirepass` 重复行（脚本改密时会自动合并该字段的重复行）。
+- 启动哨兵后 `sentinel.conf` 会被 Sentinel 自行改写，属正常现象；不要手工删除其中的 `known-replica`/`known-sentinel`/`myid`/epoch 行，也不要手工保留旧的 `user default ... #<旧密码哈希>` 行；
+- 若启动哨兵后 `status`/`verify` 报本机哨兵 `NOAUTH Authentication required.`（诊断详情含 `AUTH failed: WRONGPASS...`）：
+  - 先看 `./manage.sh sentinel show-password` 是否出现 `ACL 行 user default 保存的密码哈希与 requirepass 不一致` 警告；若存在该行且哈希是旧密码，说明改密时只改了 `requirepass` 而 Sentinel 自动生成的 `user default ... #<旧哈希>` ACL 行在启动加载时覆盖了它。确认三台数据节点均已是新密码后，三台先 `systemctl stop redis-sentinel`，用新版 `manage.sh` 重新执行 `./manage.sh sentinel change-password '新密码' -y`（脚本会同步更新 `requirepass`、`auth-pass` 与 `user default` 哈希），三台完成后再启动哨兵并 `verify`；
+  - 若确认 `user default` 哈希匹配、配置无误，则可能是运行中的 `redis-sentinel` 进程未加载新配置，逐台 `systemctl restart redis-sentinel` 后重试；
+  - 可用 `grep -niE 'requirepass|auth-pass|sentinel-pass|aclfile|^[[:space:]]*user ' /etc/redis/redis.conf /etc/redis/sentinel.conf` 检查是否还有旧密码行/重复行（脚本改密时会合并 `requirepass` 重复行）。
 
 ### 4.4 04-cluster —— 3 主 3 从集群
 

@@ -212,6 +212,61 @@ bm_sentinel_auth_pass() {
     }' "${SEN_BM_SENTINEL_CONF}" 2>/dev/null || true
 }
 
+bm_sha256_hex() {  # $1=明文密码；输出小写 SHA256（Sentinel 改写出的 ACL #hash 使用同一算法）
+    local h=""
+    if command -v sha256sum >/dev/null 2>&1; then
+        h="$(printf '%s' "$1" | sha256sum 2>/dev/null | awk '{print $1}')"
+    elif command -v openssl >/dev/null 2>&1; then
+        h="$(printf '%s' "$1" | openssl dgst -sha256 2>/dev/null | awk '{print $NF}')"
+    fi
+    h="$(printf '%s' "${h}" | tr 'A-F' 'a-f')"
+    [ "${#h}" = "64" ] || return 1
+    [ -z "${h//[0-9a-f]/}" ] || return 1
+    printf '%s\n' "${h}"
+}
+
+bm_acl_default_hash() {  # $1=配置文件；读取 ACL `user default` 行的密码哈希（无则空）
+    [ -f "$1" ] || return 0
+    awk '{
+        for (i = 1; i <= NF; i++) gsub(/\r/, "", $i)
+        if ($1 == "user" && $2 == "default") {
+            for (i = 3; i <= NF; i++) {
+                if (substr($i, 1, 1) == "#" && length($i) == 65 && $i ~ /^#[0-9a-fA-F]+$/) {
+                    print tolower(substr($i, 2))
+                    exit
+                }
+            }
+        }
+    }' "$1" 2>/dev/null || true
+}
+
+bm_update_user_default_password() {  # $1=配置文件 $2=新密码 SHA256；同步 Sentinel 改写的 `user default ... #hash`
+    local file="$1" hash="$2" tmp
+    [ -f "${file}" ] || return 0
+    tmp="$(mktemp)"
+    awk -v newhash="#${hash}" '
+        /^[[:space:]]*user[[:space:]]+default([[:space:]]|$)/ {
+            line = ""
+            found = 0
+            for (i = 1; i <= NF; i++) {
+                tok = $i
+                if (tok == "nopass") continue
+                if (tok ~ /^[<>]/ || (substr(tok, 1, 1) == "#" && length(tok) == 65 && tok ~ /^#[0-9a-fA-F]+$/)) {
+                    if (!found) { tok = newhash; found = 1 }
+                    else continue
+                }
+                line = line (line == "" ? "" : " ") tok
+            }
+            if (!found) line = line (line == "" ? "" : " ") newhash
+            print line
+            next
+        }
+        { print }
+    ' "${file}" > "${tmp}" || { rm -f "${tmp}"; return 1; }
+    cat "${tmp}" > "${file}" || { rm -f "${tmp}"; return 1; }
+    rm -f "${tmp}"
+}
+
 bm_cli_out() {  # host port pass [redis-cli 参数...]；仅返回 stdout（已去 CR）
     local host="$1" port="$2" pass="$3"
     shift 3
@@ -233,10 +288,10 @@ bm_sentinel_ping_detail() {  # $1=哨兵 requirepass；合并 stdout/stderr 成�
         | tr '\n' ' ' | sed 's/[[:space:]][[:space:]]*/ /g; s/^ //; s/ $//'
 }
 
-bm_sentinel_auth_hint() {  # $1=诊断文本；运行中哨兵仍用旧密码时给出重启提示
+bm_sentinel_auth_hint() {  # $1=诊断文本；运行中哨兵仍用旧密码时给出处理提示
     case "$1" in
         *NOAUTH*|*WRONGPASS*|*"AUTH failed"*|*"invalid password"*)
-            echo "  提示：运行中的哨兵未接受配置文件里的 requirepass（常见于改密后哨兵进程未重启）；请先确认三台数据节点都已改用新密码，再逐台执行：systemctl restart ${SEN_BM_SENTINEL_SERVICE}"
+            echo "  提示：哨兵未接受配置文件中的 requirepass。常见原因：①哨兵进程未重启；②Redis Sentinel 启动/改写的 sentinel.conf 中保留了自动生成的 ACL 行（user default ... #<旧密码哈希>），配置加载时会覆盖 requirepass。请用当前新版 manage.sh，在三台哨兵全部停止后逐台重新执行 change-password/reset-password（脚本会同步更新 requirepass、auth-pass 与 user default 哈希），三台完成后再启动哨兵。"
             ;;
     esac
 }
@@ -837,7 +892,7 @@ sen_reset_password() {
 # ---------- 裸机 /etc/redis 主从+哨兵布局（redis-docker-build deploy-node.sh） ----------
 bm_show_password() {
     assert_root_bm
-    local dpw apw spw
+    local dpw apw spw r_acl s_acl want_r want_s
     dpw="$(bm_redis_password)"
     apw="$(bm_sentinel_auth_pass)"
     spw="$(bm_sentinel_own_password)"
@@ -851,6 +906,20 @@ bm_show_password() {
     echo "哨兵 auth-pass（哨兵连接数据节点）：${apw:-未找到}"
     echo "哨兵 requirepass（客户端连接哨兵自身）：${spw:-未找到}"
     echo "  来源：${SEN_BM_SENTINEL_CONF}"
+    r_acl="$(bm_acl_default_hash "${SEN_BM_REDIS_CONF}")"
+    s_acl="$(bm_acl_default_hash "${SEN_BM_SENTINEL_CONF}")"
+    if [ -n "${r_acl}" ] && [ -n "${dpw}" ]; then
+        want_r="$(bm_sha256_hex "${dpw}" 2>/dev/null || true)"
+        if [ -n "${want_r}" ] && [ "${r_acl}" != "${want_r}" ]; then
+            echo "警告：${SEN_BM_REDIS_CONF} 的 ACL 行 user default 保存的密码哈希与 requirepass 不一致，Redis 启动时会以 ACL 行为准（可能导致 AUTH 仍为旧密码）；请重新执行 ./manage.sh sentinel change-password/reset-password。"
+        fi
+    fi
+    if [ -n "${s_acl}" ] && [ -n "${spw}" ]; then
+        want_s="$(bm_sha256_hex "${spw}" 2>/dev/null || true)"
+        if [ -n "${want_s}" ] && [ "${s_acl}" != "${want_s}" ]; then
+            echo "警告：${SEN_BM_SENTINEL_CONF} 的 ACL 行 user default 保存的密码哈希与 requirepass 不一致，Sentinel 启动时会以 ACL 行为准（会导致哨兵 AUTH 仍为旧密码）；请重新执行 ./manage.sh sentinel change-password/reset-password。"
+        fi
+    fi
     if [ -n "${REDIS_PASS}" ] && [ "${REDIS_PASS}" != "${dpw}" ]; then
         echo "提示：当前环境变量 REDIS_PASS 与保存值不同，实际操作优先使用环境变量"
     fi
@@ -901,7 +970,7 @@ bm_status() {
     [ "${act_r}" = "active" ] || error "redis 服务非 active（当前：${act_r:-unknown}）"
     [ "${p}" = "PONG" ] || error "本机数据节点 redis-cli ping 未返回 PONG（密码不匹配或服务未就绪？）"
     [ "${act_s}" = "active" ] || error "redis-sentinel 服务非 active（当前：${act_s:-unknown}；密码维护期间已停止时属预期，三台完成后请启动）"
-    [ "${sping}" = "PONG" ] || error "本机哨兵 redis-cli ping 未返回 PONG（哨兵 requirepass 与运行进程不一致或服务未就绪；若配置文件已是新密码请重启 ${SEN_BM_SENTINEL_SERVICE}）"
+    [ "${sping}" = "PONG" ] || error "本机哨兵 redis-cli ping 未返回 PONG（哨兵 requirepass/运行进程或 sentinel.conf 的 ACL user default 哈希不一致，或服务未就绪；请按上方提示处理）"
     ok "sentinel（etc-redis）状态正常：数据节点 active+PONG，哨兵 active+PONG"
 }
 
@@ -995,7 +1064,7 @@ bm_backup_conf_files() {
 }
 
 bm_apply_local_password() {  # $1=新密码 $2=change|reset
-    local new="$1" mode="$2" old p i act_s
+    local new="$1" mode="$2" old p i act_s new_hash
     assert_root_bm
     [ -x "${SEN_BM_CLI}" ] || error "未找到 ${SEN_BM_CLI}，请确认已按 deploy-node.sh 安装"
     [ -f "${SEN_BM_REDIS_CONF}" ] || error "未检测到 ${SEN_BM_REDIS_CONF}"
@@ -1007,16 +1076,21 @@ bm_apply_local_password() {  # $1=新密码 $2=change|reset
         p="$(bm_cli_out 127.0.0.1 "${SEN_BM_REDIS_PORT}" "${old}" ping 2>/dev/null || true)"
         [ "${p}" = "PONG" ] || error "当前密码无法认证本机数据节点（可用 ./manage.sh sentinel reset-password 重置；本机 Redis 是否在运行？）"
     fi
+    new_hash="$(bm_sha256_hex "${new}")" || error "无法计算新密码的 SHA256（需要 sha256sum 或 openssl）"
     info "备份本机配置文件（保留属主/权限）..."
     bm_backup_conf_files
-    info "更新 ${SEN_BM_REDIS_CONF}（requirepass/masterauth）..."
+    info "更新 ${SEN_BM_REDIS_CONF}（requirepass/masterauth/ACL user default）..."
     set_conf_line "${SEN_BM_REDIS_CONF}" '^[[:space:]]*requirepass[[:space:]]' "requirepass ${new}"
     set_conf_line "${SEN_BM_REDIS_CONF}" '^[[:space:]]*masterauth[[:space:]]' "masterauth ${new}"
-    info "更新 ${SEN_BM_SENTINEL_CONF}（requirepass/sentinel auth-pass）..."
+    bm_update_user_default_password "${SEN_BM_REDIS_CONF}" "${new_hash}" \
+        || error "更新 ${SEN_BM_REDIS_CONF} 的 ACL user default 密码失败"
+    info "更新 ${SEN_BM_SENTINEL_CONF}（requirepass/sentinel auth-pass/ACL user default）..."
     set_conf_line "${SEN_BM_SENTINEL_CONF}" '^[[:space:]]*requirepass[[:space:]]' "requirepass \"${new}\""
     set_conf_line "${SEN_BM_SENTINEL_CONF}" \
         "^[[:space:]]*sentinel[[:space:]]+auth-pass[[:space:]]+\"?${SEN_BM_MASTER_NAME}\"?[[:space:]]" \
         "sentinel auth-pass ${SEN_BM_MASTER_NAME} ${new}"
+    bm_update_user_default_password "${SEN_BM_SENTINEL_CONF}" "${new_hash}" \
+        || error "更新 ${SEN_BM_SENTINEL_CONF} 的 ACL user default 密码失败"
     info "重启本机数据节点 ${SEN_BM_REDIS_SERVICE}（哨兵保持停止，待三台都完成后再启动哨兵）..."
     systemctl restart "${SEN_BM_REDIS_SERVICE}" \
         || error "systemctl restart ${SEN_BM_REDIS_SERVICE} 失败，请排查 journalctl -u ${SEN_BM_REDIS_SERVICE}"
@@ -1035,7 +1109,7 @@ bm_apply_local_password() {  # $1=新密码 $2=change|reset
     REDIS_PASS="${new}"
     ok "sentinel（etc-redis）本机密码已修改并重启生效（${mode}）"
     echo "  新密码：${new}"
-    echo "  已更新：${SEN_BM_REDIS_CONF}（requirepass/masterauth）、${SEN_BM_SENTINEL_CONF}（requirepass/auth-pass）"
+    echo "  已更新：${SEN_BM_REDIS_CONF}（requirepass/masterauth/ACL）、${SEN_BM_SENTINEL_CONF}（requirepass/auth-pass/ACL user default）"
     echo "  哨兵 ${SEN_BM_SENTINEL_SERVICE} 保持停止；必须等三台节点都用相同新密码执行完成后，再逐台启动：systemctl start ${SEN_BM_SENTINEL_SERVICE}"
     echo "  三台启动哨兵后，在任意节点执行：./manage.sh sentinel verify"
 }
@@ -1063,7 +1137,7 @@ bm_verify_assertions() {
         sdiag="$(bm_sentinel_ping_detail "${sp}")"
         echo "[HINT] 本机哨兵认证/响应详情：${sdiag:-无输出}"
         bm_sentinel_auth_hint "${sdiag}"
-        error "本机哨兵 ping 未返回 PONG，无法继续获取 sentinel master 状态（若配置文件已是新密码请重启 ${SEN_BM_SENTINEL_SERVICE} 后重试）"
+        error "本机哨兵 ping 未返回 PONG，无法继续获取 sentinel master 状态（请按上方提示处理）"
     fi
     assert_eq "PONG" "${sping}" "本机哨兵 ping 返回 PONG"
     sm="$(bm_cli_out 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "${sp}" --raw sentinel master "${SEN_BM_MASTER_NAME}" 2>/dev/null || true)"
