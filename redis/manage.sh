@@ -671,6 +671,9 @@ cmd_svc() {
     case "${FORM}" in
         standalone)
             assert_root
+            case "${ACTION}" in
+                start|restart) sa_precheck_etc_redis_start ;;
+            esac
             info "systemctl ${ACTION} ${SA_SERVICE} ..."
             if ! systemctl "${ACTION}" "${SA_SERVICE}"; then
                 sa_hint_etc_redis_start_issue "$(systemctl is-active "${SA_SERVICE}" 2>/dev/null || true)"
@@ -711,6 +714,41 @@ sa_ping_pass() {
     REDISCLI_AUTH="${pass}" "${SA_CLI}" -p "${SA_PORT}" --no-auth-warning ping 2>/dev/null | tr -d '\r' || true
 }
 
+sa_redis_build_uses_systemd() {
+    # 读取 install.sh 留存的 /etc/redis/BUILD-INFO.txt：TLS / systemd : no / no
+    [ -f "/etc/redis/BUILD-INFO.txt" ] || return 1
+    local v=""
+    v="$(sed -n 's/^[[:space:]]*TLS[[:space:]]*\/[[:space:]]*systemd[[:space:]]*:[[:space:]]*//p' \
+        "/etc/redis/BUILD-INFO.txt" 2>/dev/null | head -n 1)"
+    v="$(printf '%s' "${v}" | awk -F/ '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $NF); print $NF}')"
+    case "${v}" in
+        yes|YES|true|1) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+sa_unit_uses_notify() {
+    systemctl cat "${SA_SERVICE}" 2>/dev/null | grep -qE '^[[:space:]]*Type=notify[[:space:]]*$'
+}
+
+sa_print_type_notify_hint() {
+    echo "  原因提示：${SA_SERVICE} 使用 Type=notify，但 redis-docker-build 默认构建未启用 USE_SYSTEMD（/etc/redis/BUILD-INFO.txt 中 'TLS / systemd' 为 no），Redis 不会发送 sd_notify READY，systemd 会等待约 90 秒后报 start operation timed out；请将 unit 改为 Type=simple、ExecStart 去掉 --supervised systemd，配置 supervised 改为 no，并删除 ExecStop 后 systemctl daemon-reload 再启动（新版 redis-docker-build 的 install.sh/redis.service/redis.conf.example 已修复）" >&2
+}
+
+sa_precheck_etc_redis_start() {
+    # 启动/重启前拦截旧版 redis-docker-build 的两类常见故障，避免 systemctl 卡 90 秒
+    [ "${SA_LAYOUT}" = "etc-redis" ] || return 0
+    if [ -f "${SA_CONF_FILE}" ] && id redis >/dev/null 2>&1 && command -v su >/dev/null 2>&1 \
+        && ! su -s /bin/sh redis -c "test -r '${SA_CONF_FILE}'" 2>/dev/null; then
+        echo "  预检：redis 用户无法读取 ${SA_CONF_FILE}（旧版 redis-docker-build install.sh 可能将配置安装为 root:root 0640）；修复：chown redis:redis ${SA_CONF_FILE} && chmod 0640 ${SA_CONF_FILE}" >&2
+        error "已中止 systemctl ${ACTION} ${SA_SERVICE}：请先修正配置文件权限后重试（或使用新版 redis-docker-build 产物包）"
+    fi
+    if sa_unit_uses_notify && ! sa_redis_build_uses_systemd; then
+        sa_print_type_notify_hint
+        error "已中止 systemctl ${ACTION} ${SA_SERVICE}：请先修正 systemd 单元/配置后重试（或使用新版 redis-docker-build 产物包）"
+    fi
+}
+
 sa_hint_etc_redis_start_issue() {  # $1=systemctl is-active 结果；redis-docker-build 布局启动失败时给出排查提示
     local act="${1:-unknown}" hinted=0
     [ "${SA_LAYOUT}" = "etc-redis" ] || return 0
@@ -720,8 +758,8 @@ sa_hint_etc_redis_start_issue() {  # $1=systemctl is-active 结果；redis-docke
         echo "  原因提示：redis 用户无法读取 ${SA_CONF_FILE}（redis-docker-build install.sh 可能将配置安装为 root:root 0640）；请执行：chown redis:redis ${SA_CONF_FILE} && chmod 0640 ${SA_CONF_FILE} && systemctl start ${SA_SERVICE}" >&2
         hinted=1
     fi
-    if systemctl cat "${SA_SERVICE}" 2>/dev/null | grep -qE '^[[:space:]]*Type=notify[[:space:]]*$'; then
-        echo "  原因提示：${SA_SERVICE} 使用 Type=notify，但 redis-docker-build 默认构建未启用 USE_SYSTEMD（BUILD-INFO.txt 中 'TLS / systemd' 为 no），Redis 不会发送 sd_notify READY，systemd 会等待约 90 秒后报 start operation timed out；请将 unit 改为 Type=simple、ExecStart 去掉 --supervised systemd，配置 supervised 改为 no，并删除 ExecStop 后 systemctl daemon-reload 再启动" >&2
+    if sa_unit_uses_notify && ! sa_redis_build_uses_systemd; then
+        sa_print_type_notify_hint
         hinted=1
     fi
     [ "${hinted}" = "1" ] || echo "  请排查：journalctl -u ${SA_SERVICE} -n 50 --no-pager" >&2
