@@ -111,7 +111,7 @@ cd kibana && ./manage.sh docker deploy           # Docker Kibana 9.6（先启动
 ./manage.sh redis sentinel failover       # 哨兵手动触发切换并验证新主
 ./manage.sh redis cluster upgrade 7.4 -y  # 集群滚动升级（按实际角色先从后主）
 ./manage.sh redis cluster show-password   # 查看 Redis 集群当前密码（五种形态均支持）
-./manage.sh redis cluster change-password 'NewPass_2026' -y  # 已知旧密码在线修改（哨兵/集群/裸机均支持）
+./manage.sh redis cluster change-password 'NewPass_2026' -y  # 已知旧密码修改（哨兵/集群/裸机均支持；裸机哨兵需先停哨兵）
 ./manage.sh redis cluster reset-password -y                  # 忘记旧密码重置（重写配置并重启，需确认/-y）
 ./manage.sh nginx single upgrade 1.27.4   # 源码热升级（USR2/WINCH，连接不中断）
 ./manage.sh nginx ha switch to-backup     # VIP 主动切到对端（计划内维护）

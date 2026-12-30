@@ -71,7 +71,7 @@ redis/
 > **密码策略（五种形态统一）**：
 > - **默认随机密码**：部署时未指定 `REDIS_PASS` 且无已有配置，自动生成 20 位字母数字随机密码并打印；
 > - **指定密码**：`REDIS_PASS='你的强密码' bash <部署脚本>` 或 `REDIS_PASS='你的强密码' ../manage.sh <形态> deploy`；
-> - **密码管理**：`../manage.sh <形态> show-password`（查看）、`change-password [新密码]`（已知旧密码在线修改）、`reset-password [新密码]`（忘记旧密码时重写配置并重启）；三台裸机集群需在三台依次执行；
+> - **密码管理**：`../manage.sh <形态> show-password`（查看）、`change-password [新密码]`（已知旧密码修改）、`reset-password [新密码]`（忘记旧密码时重写配置并重启）；Docker/裸机集群形态在线修改并重启容器/进程，**哨兵裸机 `/etc/redis` 布局需先停三台哨兵、逐台执行相同新密码**（见 4.3.1）；三台裸机集群需在三台依次执行；
 > - 密码仅支持字母/数字/`._@%+=:,/?-`，长度至少 8 位（建议 16 位以上）；省略新密码时自动生成随机密码；
 > - 运行时凭据/生成配置已加入 `.gitignore`，不会进入版本库。
 
@@ -140,6 +140,43 @@ docker exec redis-sentinel1 redis-cli -p 26379 sentinel master mymaster
 # 从宿主机直连哨兵查询当前主地址（返回 redis-master 6379）
 redis-cli -p 26379 sentinel get-master-addr-by-name mymaster
 ```
+
+#### 4.3.1 兼容 redis-docker-build 裸机主从+哨兵布局（/etc/redis）
+
+除上述 `03-sentinel` Docker Compose 形态外，`manage.sh sentinel` 还会自动识别 `redis-docker-build/deploy-node.sh` 生成的一机一实例裸机布局（1 主 2 从 + 3 哨兵）：
+
+- 条件：`/etc/redis/redis.conf` 与 `/etc/redis/sentinel.conf` 存在，且本仓库 `03-sentinel/conf/master.conf` 不存在；
+- systemd 单元：`redis.service`（数据节点，端口默认 `6379`）、`redis-sentinel.service`（哨兵，端口默认 `26379`）；二进制通常在 `/usr/local/bin/redis-cli`，数据目录通常 `/var/lib/redis`。
+
+支持动作：`show-password`、`status`、`verify`、`start`/`stop`/`restart`、`change-password`、`reset-password`；`deploy`/`upgrade`/`backup`/`failover` 在该兼容布局下明确拒绝（仍由原产物包 `deploy-node.sh` 或手工处理）。`show-password` 分别显示数据节点密码（`requirepass`/`masterauth`）、哨兵 `sentinel auth-pass` 与哨兵自身 `requirepass`（哨兵运行时会改写配置并给值加引号，脚本已兼容解析和更新）。
+
+裸机主从+哨兵改密/重置步骤（**三台机器都必须执行，新密码三台必须一致**；维护期间停止哨兵监控，客户端需同步更新密码）：
+
+```bash
+# 1) 三台都先停止哨兵（数据节点继续运行）；必须三台全停，脚本会探测对端哨兵端口，未全停会拒绝
+systemctl stop redis-sentinel
+systemctl is-active redis-sentinel          # 三台均应输出 inactive
+
+# 2) 三台依次执行相同新密码（建议先当前主库节点，再两个从库节点）
+#    必须显式传入新密码；change-password 会验证旧密码，忘记旧密码改用 reset-password
+cd /path/to/manage.sh所在目录
+./manage.sh sentinel change-password '新密码' -y
+# 或忘记旧密码：
+./manage.sh sentinel reset-password '新密码' -y
+
+# 3) 三台全部完成后，逐台启动哨兵（也可执行 ./manage.sh sentinel start），再验证
+systemctl start redis-sentinel
+./manage.sh sentinel show-password
+./manage.sh sentinel verify
+```
+
+说明：
+
+- 改密前脚本检查本机 `redis-sentinel.service` 为 `inactive`，并探测本机 `sentinel.conf` 中 `sentinel known-sentinel` 记录的对端哨兵端口；发现任意哨兵仍在线直接拒绝，不会先改一半；
+- 本机执行时同步更新 `/etc/redis/redis.conf` 的 `requirepass`/`masterauth` 与 `/etc/redis/sentinel.conf` 的 `requirepass`/`sentinel auth-pass`，先把原文件备份为 `*.bak-<时间戳>`（0600）再原地改写（保留属主/权限），随后 `systemctl restart redis` 并验证新密码返回 PONG；哨兵保持停止，需在三台全部完成后人工启动；
+- 三台哨兵全部停止期间不会因密码切换触发误切换；三台数据节点都切到新密码后主从复制自动恢复（可在当前主库执行 `info replication` 确认 `connected_slaves:2`、从库 `master_link_status:up`）；启动哨兵后 `verify` 校验 `num-slaves=2`、`num-other-sentinels=2` 与主库 `connected_slaves=2`；
+- 裸机布局下 `change-password`/`reset-password` **不接受省略新密码**（避免每台随机生成不同密码）；若检测到 `/etc/redis/sentinel.conf`，`manage.sh standalone change-password|reset-password` 会拒绝执行，防止把哨兵节点误当 standalone 只改本机数据节点；
+- 启动哨兵后 `sentinel.conf` 会被 Sentinel 自行改写，属正常现象；不要手工删除其中的 `known-replica`/`known-sentinel`/`myid`/epoch 行。
 
 ### 4.4 04-cluster —— 3 主 3 从集群
 
@@ -322,6 +359,7 @@ ufw allow 6379/tcp
 | 01-standalone | `/usr/local/redis/etc/redis.env`（0600 root:root，`REDIS_PASS`/`REDISCLI_AUTH`）+ `/usr/local/redis/etc/redis.conf` 的 `requirepass` | systemd 单元不再写死密码，停止由 SIGTERM 优雅处理 |
 | 02-docker | `02-docker/.env`（0600，已加入 `.gitignore`） | compose 通过 `--requirepass ${REDIS_PASS}` 注入，缺失 `.env` 时拒绝启动 |
 | 03-sentinel | `03-sentinel/conf/master.conf`、`replica1/2.conf`（`requirepass`/`masterauth`）与 `sentinel1/2/3.conf`（`sentinel auth-pass`） | `conf/` 已加入 `.gitignore`；healthcheck 从配置读取密码 |
+| sentinel（裸机 `/etc/redis` 兼容布局） | `/etc/redis/redis.conf`（`requirepass`/`masterauth`）+ `/etc/redis/sentinel.conf`（`requirepass`/`sentinel auth-pass`），改密前备份 `*.bak-<时间戳>`（0600） | 三台需先停哨兵再执行相同新密码；改密后哨兵保持停止，三台完成后启动 |
 | 04-cluster | `04-cluster/conf/node-1..6.conf`（`requirepass`/`masterauth`） | `conf/` 已加入 `.gitignore`；healthcheck 从节点配置读取密码 |
 | 05-cluster-binary | `/etc/redis-cluster/redis.env`（0600 root:root）+ `/etc/redis-cluster/redis-7000.conf`、`redis-7001.conf`（`requirepass`/`masterauth`） | 每台均保存本机密码，三台必须一致 |
 
@@ -330,20 +368,20 @@ ufw allow 6379/tcp
 | 动作 | 语义 | 适用形态 |
 | --- | --- | --- |
 | `show-password` | 读取并显示当前保存的密码（standalone 需 root） | standalone / docker / sentinel / cluster / cluster-binary |
-| `change-password [新密码]` | **已知旧密码**，验证旧密码后修改；standalone/sentinel/cluster/cluster-binary 通过 `CONFIG SET` 在线生效（哨兵同步更新 `masterauth` 与全部哨兵 `auth-pass`），docker 单容器更新 `.env` 后重建容器（数据卷保留）；省略新密码则随机生成 | 同上（cluster-binary 仅本机两实例） |
-| `reset-password [新密码]` | **忘记旧密码**，不校验旧密码，直接重写配置/凭据并重启服务或容器；省略新密码则随机生成；会短时中断服务 | 同上（cluster-binary 仅本机两实例） |
+| `change-password [新密码]` | **已知旧密码**，验证旧密码后修改；standalone/sentinel(Docker)/cluster/cluster-binary 通过 `CONFIG SET` 在线生效（哨兵同步更新 `masterauth` 与全部哨兵 `auth-pass`）；sentinel 裸机 `/etc/redis` 布局需先停三台哨兵、写配置并重启 `redis.service`（三台显式传同一新密码）；docker 单容器更新 `.env` 后重建容器（数据卷保留）；省略新密码则随机生成 | 同上（cluster-binary 仅本机两实例；sentinel 裸机布局必须显式传新密码） |
+| `reset-password [新密码]` | **忘记旧密码**，不校验旧密码，直接重写配置/凭据并重启服务或容器；sentinel 裸机 `/etc/redis` 布局同样需先停三台哨兵并逐台执行相同新密码；省略新密码则随机生成；会短时中断服务 | 同上（cluster-binary 仅本机两实例；sentinel 裸机布局必须显式传新密码） |
 
 - 密码规则：长度至少 8 位（建议 16 位以上），仅支持字母/数字/`._@%+=:,/?-`（避免空格、`|`、`&`、`#`、引号等破坏配置与 systemd/Compose 解析的字符）；自动生成的随机密码只含字母数字。
 - 集群一致性：
   - `04-cluster` 单机 6 容器形态由 `../manage.sh cluster change-password|reset-password` 一次性更新全部 6 个节点；**多机部署（每台 1 节点）**需在各节点机器使用同一 `REDIS_PASS` 重新生成配置并重启，或逐节点同步修改；
   - `05-cluster-binary` 的密码动作只操作本机两个实例，**三台必须依次执行相同操作/相同新密码**，完成后在任意一台执行 `verify`；
-  - 哨兵节点本身未设密码（端口仅限运维网段），其 `sentinel auth-pass` 随数据节点密码由脚本自动更新。
+  - `03-sentinel` Docker 形态的哨兵容器未设 `requirepass`，其 `sentinel auth-pass` 随数据节点密码由脚本自动更新；裸机 `deploy-node.sh` 布局的哨兵自身 `requirepass` 与 `sentinel auth-pass` 由 `manage.sh sentinel change-password|reset-password` 一起更新，但必须先停三台哨兵并三台显式传入同一新密码（详见 4.3.1）。
 
 ## 7. 生产建议
 
 - 密码默认随机生成，建议使用 16 位以上强口令；通过 `REDIS_PASS` 指定部署密码后及时使用 `show-password` 归档或接入密钥管理，避免泄露命令行历史（可改用交互式或密码文件管理）。
 - `bind 0.0.0.0` 依赖防火墙/安全组限制来源；条件允许可改为内网网卡 IP。
-- 哨兵端口（26379-26381）未设密码，仅允许运维网段访问。
+- 哨兵端口（26379-26381）未设密码，仅允许运维网段访问；若为 `redis-docker-build/deploy-node.sh` 裸机布局，哨兵自身设有 `requirepass`，改密时需一起更新（见 4.3.1）。
 - `maxmemory` 按机器内存调整（建议不超过物理内存 70%）；持久化场景预留 fork 内存开销（与数据量同级）。
 - Cluster 多机部署务必同时放行数据端口与总线端口，否则节点相互发现会失败。
 - `05-cluster-binary` 在 ARM64（如麒麟 V10 64KB 页）源码编译时自动使用 `MALLOC=libc`，避免 jemalloc 启动报 `Unsupported system page size`。
@@ -359,16 +397,16 @@ ufw allow 6379/tcp
 
 | 动作 | standalone | docker | sentinel | cluster | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| deploy | ✓ | ✓ | ✓（调 deploy.sh） | ✓（可选传宿主机 IP） | 从零一键部署到可用，**默认随机密码**，可用 `REDIS_PASS` 指定 |
-| status | ✓ | ✓ | ✓ | ✓ | 服务/容器状态；哨兵打印主库 `info replication` + `sentinel master`；集群打印 6 节点 ping、`cluster info` 与精简拓扑 |
-| start / stop / restart | ✓（systemctl） | ✓（compose） | ✓（compose） | ✓（compose 全体） | 启动 / 停止 / 重启 |
-| show-password | ✓ | ✓ | ✓ | ✓ | 查看当前保存的密码 |
-| change-password `[新密码]` | ✓ | ✓ | ✓ | ✓ | 已知旧密码时修改；省略新密码随机生成；需确认或 `-y` |
-| reset-password `[新密码]` | ✓ | ✓ | ✓ | ✓ | 忘记旧密码时重写配置并重启；省略新密码随机生成；破坏性，需确认或 `-y` |
-| failover | — | — | ✓ | ✓ `<master端口>` | 手动故障转移（破坏性，需确认或 `-y`） |
-| backup `[目录]` | ✓ | ✓ | ✓（对当前主库） | ✓（逐节点，按 `node-N/` 存放） | BGSAVE 在线备份（轮询落盘完成后拷出 dump.rdb 及 appendonlydir） |
-| upgrade `<版本>` | ✓（备份后重跑安装脚本） | ✓（sed 镜像 tag） | ✓（先两从库后主库再哨兵） | ✓（滚动升级，先所有从后所有主） | 升级（破坏性，需确认或 `-y`） |
-| verify | ✓ | ✓ | ✓ | ✓ | 先执行 status，再做完整健康断言（集群 3 主 3 从、哨兵 num-slaves=2 等） |
+| deploy | ✓ | ✓ | ✓（Docker 调 deploy.sh；裸机 `/etc/redis` 拒绝） | ✓（可选传宿主机 IP） | 从零一键部署到可用，**默认随机密码**，可用 `REDIS_PASS` 指定 |
+| status | ✓ | ✓ | ✓（Docker / 裸机 `/etc/redis`） | ✓ | 服务/容器状态；哨兵打印主库 `info replication` + `sentinel master`（裸机显示本机数据节点与哨兵状态、主节点信息）；集群打印 6 节点 ping、`cluster info` 与精简拓扑 |
+| start / stop / restart | ✓（systemctl） | ✓（compose） | ✓（Docker compose / 裸机 systemd 双服务） | ✓（compose 全体） | 启动 / 停止 / 重启 |
+| show-password | ✓ | ✓ | ✓ | ✓ | 查看当前保存的密码；裸机 `/etc/redis` 布局分别显示数据节点密码、哨兵 `auth-pass` 与哨兵自身 `requirepass` |
+| change-password `[新密码]` | ✓ | ✓ | ✓（Docker 在线；裸机需先停三台哨兵） | ✓ | 已知旧密码时修改；省略新密码随机生成（裸机哨兵必须显式传同一新密码）；需确认或 `-y` |
+| reset-password `[新密码]` | ✓ | ✓ | ✓（Docker 重部署；裸机需先停三台哨兵） | ✓ | 忘记旧密码时重写配置并重启；省略新密码随机生成（裸机哨兵必须显式传同一新密码）；破坏性，需确认或 `-y` |
+| failover | — | — | ✓（Docker） | ✓ `<master端口>` | 手动故障转移（破坏性，需确认或 `-y`） |
+| backup `[目录]` | ✓ | ✓ | ✓（Docker，对当前主库） | ✓（逐节点，按 `node-N/` 存放） | BGSAVE 在线备份（轮询落盘完成后拷出 dump.rdb 及 appendonlydir） |
+| upgrade `<版本>` | ✓（备份后重跑安装脚本） | ✓（sed 镜像 tag） | ✓（Docker，先两从库后主库再哨兵） | ✓（滚动升级，先所有从后所有主） | 升级（破坏性，需确认或 `-y`） |
+| verify | ✓ | ✓ | ✓（Docker / 裸机 `/etc/redis`） | ✓ | 先执行 status，再做完整健康断言（集群 3 主 3 从、哨兵 num-slaves=2 等） |
 
 ### 8.2 典型示例
 
@@ -379,10 +417,10 @@ cd redis
 ./manage.sh cluster deploy                         # 随机密码部署 3 主 3 从集群
 REDIS_PASS='Str0ngPass_2026' ./manage.sh cluster deploy 192.168.1.100   # 指定密码并显式传宿主机 IP
 
-# 1) 密码管理（查看 / 已知旧密码在线修改 / 忘记旧密码重置）
+# 1) 密码管理（查看 / 已知旧密码修改 / 忘记旧密码重置）
 ./manage.sh standalone show-password
 ./manage.sh cluster show-password
-./manage.sh sentinel change-password 'NewPass_2026' -y   # 哨兵主从 + 哨兵 auth-pass 在线修改
+./manage.sh sentinel change-password 'NewPass_2026' -y   # Docker 哨兵在线修改；裸机 /etc/redis 布局需先停三台哨兵（见 4.3.1）
 ./manage.sh cluster change-password 'NewPass_2026' -y    # 6 节点在线修改
 ./manage.sh cluster reset-password -y                    # 忘记密码：随机生成新密码并重启 6 节点
 # 裸机二进制集群：三台依次执行相同操作/新密码，完成后任意一台 verify
@@ -405,9 +443,9 @@ sudo REDIS_CLUSTER_NODES="redis1=IP1,redis2=IP2,redis3=IP3" ./manage.sh cluster-
 ### 8.3 参数说明
 
 - `-y`：全局标志，可放在任意参数位置；跳过破坏性动作（`failover` / `upgrade` / `change-password` / `reset-password`）的交互确认。默认会提示 `输入 yes 继续`，输入非 `yes` 立即中止。
-- `show-password`：读取当前保存的密码并打印来源；standalone 与 cluster-binary 需要 root 权限读取 0600 凭据文件。
-- `change-password [新密码]`：要求当前密码可认证；省略新密码时使用 `REDIS_NEW_PASS` 环境变量，否则随机生成。standalone / sentinel / cluster / cluster-binary（本机）使用 Redis `CONFIG SET` 在线修改，不重启进程；docker 单容器更新 `.env` 后 `--force-recreate` 重建容器（数据卷保留）。
-- `reset-password [新密码]`：不校验旧密码，直接重写配置/凭据并重启；适用于忘记密码或凭据文件与实例不一致。省略新密码时随机生成。docker 重新加载 `.env`；sentinel 重新生成 6 份配置并重启容器；cluster 重建 6 节点容器（`nodes.conf`/数据卷保留）。
+- `show-password`：读取当前保存的密码并打印来源；standalone 与 cluster-binary 需要 root 权限读取 0600 凭据文件；sentinel 裸机 `/etc/redis` 布局分别打印数据节点密码、哨兵 `auth-pass` 与哨兵自身 `requirepass`。
+- `change-password [新密码]`：要求当前密码可认证；省略新密码时使用 `REDIS_NEW_PASS` 环境变量，否则随机生成。standalone / sentinel(Docker) / cluster / cluster-binary（本机）使用 Redis `CONFIG SET` 在线修改，不重启进程；docker 单容器更新 `.env` 后 `--force-recreate` 重建容器（数据卷保留）。**sentinel 裸机 `/etc/redis` 布局**必须先停三台 `redis-sentinel`、三台显式传入同一新密码，本机更新两份配置并重启 `redis.service`（哨兵保持停止），三台完成后逐台启动哨兵。
+- `reset-password [新密码]`：不校验旧密码，直接重写配置/凭据并重启；适用于忘记密码或凭据文件与实例不一致。省略新密码时随机生成。docker 重新加载 `.env`；sentinel(Docker) 重新生成 6 份配置并重启容器；cluster 重建 6 节点容器（`nodes.conf`/数据卷保留）；sentinel 裸机 `/etc/redis` 布局与 `change-password` 相同（先停三台哨兵、显式传同一新密码、逐台执行并重启数据节点，哨兵保持停止）。
 - `backup [目录]`：可选参数指定备份落盘目录，缺省为脚本所在目录下 `./backup-<时间戳>`（standalone 升级另会自动生成 `backup-upgrade-<时间戳>` 存放配置与数据备份）。集群形态逐节点备份到 `<目录>/node-1/` … `<目录>/node-6/`。
 - `cluster failover <master端口>`：端口取 7000-7005，脚本自动在 `cluster nodes` 中定位该主节点的健康从库并对其执行 `cluster failover`，随后重印拓扑验证原主已降为 slave。
 - `upgrade <版本>`：版本格式 `X.Y` 或 `X.Y.Z`。docker 系形态即替换 compose 镜像 tag；standalone 通过 `REDIS_VER` 环境变量覆盖（install-redis.sh 已支持）重跑安装脚本完成升级（沿用现有密码）；`cluster-binary` 打印逐台滚动升级步骤（不自动执行）。
@@ -420,6 +458,7 @@ sudo REDIS_CLUSTER_NODES="redis1=IP1,redis2=IP2,redis3=IP3" ./manage.sh cluster-
 | standalone | `REDIS_PASS='强密码' bash 01-standalone/install-redis.sh` 或 `REDIS_PASS='强密码' ./manage.sh standalone deploy` | `/usr/local/redis/etc/redis.env`（0600）+ `redis.conf` |
 | docker | `REDIS_PASS='强密码' bash 02-docker/deploy.sh` 或 `REDIS_PASS='强密码' ./manage.sh docker deploy` | `02-docker/.env`（0600） |
 | sentinel | `REDIS_PASS='强密码' bash 03-sentinel/deploy.sh` 或 `REDIS_PASS='强密码' ./manage.sh sentinel deploy` | `03-sentinel/conf/*.conf` |
+| sentinel（裸机 `/etc/redis`） | 由 `redis-docker-build/deploy-node.sh` 指定；改密用 `./manage.sh sentinel change-password|reset-password '强密码' -y`（三台先停哨兵并传同一新密码） | `/etc/redis/redis.conf` + `/etc/redis/sentinel.conf`（改密前 `*.bak-*` 备份） |
 | cluster | `REDIS_PASS='强密码' bash 04-cluster/create-cluster.sh` 或 `REDIS_PASS='强密码' ./manage.sh cluster deploy` | `04-cluster/conf/node-1..6.conf` |
 | cluster-binary | 三台统一 `REDIS_PASS='强密码' ... bash install-redis-node.sh`（仅首台随机时，其余两台传首台密码） | 每台 `/etc/redis-cluster/redis.env`（0600）+ 实例配置 |
 

@@ -30,6 +30,17 @@ SA_DATA_DIR="${SA_INSTALL_DIR}/data"
 SA_SERVICE="redis"
 SA_PORT="6379"
 SA_LAYOUT="repo"                           # repo=01-standalone 安装布局；etc-redis=兼容 /etc/redis 扁平安装（redis-docker-build 产物包）
+# 裸机哨兵形态路径（兼容 redis-docker-build/deploy-node.sh 的一机一实例生产布局）
+SEN_LAYOUT="repo"                          # repo=03-sentinel Docker Compose；etc-redis=裸机 /etc/redis
+SEN_BM_DIR="/etc/redis"
+SEN_BM_REDIS_CONF="${SEN_BM_DIR}/redis.conf"
+SEN_BM_SENTINEL_CONF="${SEN_BM_DIR}/sentinel.conf"
+SEN_BM_CLI="/usr/local/bin/redis-cli"
+SEN_BM_REDIS_SERVICE="redis"
+SEN_BM_SENTINEL_SERVICE="redis-sentinel"
+SEN_BM_REDIS_PORT="6379"
+SEN_BM_SENTINEL_PORT="26379"
+SEN_BM_MASTER_NAME="${MASTER_NAME}"
 # =============================================================================
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -70,6 +81,12 @@ error() { echo "[ERROR] $*" >&2; exit 1; }
 assert_root() {
     # 裸机形态需要 root（systemctl / 读写 /usr/local/redis）
     [ "$(id -u)" -eq 0 ] || error "standalone 形态需要 root 权限，请 sudo 后重试"
+}
+
+assert_root_bm() {
+    # 裸机 /etc/redis 主从+哨兵布局需要 root 与 systemd
+    [ "$(id -u)" -eq 0 ] || error "sentinel 裸机布局需要 root 权限，请 sudo 后重试"
+    command -v systemctl >/dev/null 2>&1 || error "未检测到 systemctl，sentinel 裸机布局需要 systemd 托管"
 }
 
 assert_docker() {
@@ -136,6 +153,99 @@ resolve_new_password() {  # $1=命令行新密码（可空）；为空回退 RED
 env_val() {  # $1=key $2=file
     [ -f "$2" ] || return 0
     grep -E "^$1=" "$2" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' || true
+}
+
+detect_sentinel_layout() {
+    # 优先 03-sentinel Docker Compose 自身布局；若 03-sentinel/conf 不存在且
+    # 机器上是 redis-docker-build/deploy-node.sh 生成的 /etc/redis 生产布局，
+    # 则切换为 etc-redis 裸机布局（redis.conf + sentinel.conf + systemd 双服务）。
+    SEN_LAYOUT="repo"
+    if [ -f "${SEN_BM_REDIS_CONF}" ] && [ -f "${SEN_BM_SENTINEL_CONF}" ] \
+        && [ ! -f "${SEN_DIR}/conf/master.conf" ]; then
+        SEN_LAYOUT="etc-redis"
+        if [ -x "/usr/local/bin/redis-cli" ]; then
+            SEN_BM_CLI="/usr/local/bin/redis-cli"
+        else
+            SEN_BM_CLI="$(command -v redis-cli 2>/dev/null || echo /usr/local/bin/redis-cli)"
+        fi
+        local v name
+        v="$(awk '{
+            for (i = 1; i <= NF; i++) { gsub(/\r/, "", $i); gsub(/"/, "", $i) }
+            if ($1 == "port" && $2 != "") { print $2; exit }
+        }' "${SEN_BM_REDIS_CONF}" 2>/dev/null || true)"
+        case "${v}" in ''|*[!0-9]*) ;; *) SEN_BM_REDIS_PORT="${v}" ;; esac
+        v="$(awk '{
+            for (i = 1; i <= NF; i++) { gsub(/\r/, "", $i); gsub(/"/, "", $i) }
+            if ($1 == "port" && $2 != "") { print $2; exit }
+        }' "${SEN_BM_SENTINEL_CONF}" 2>/dev/null || true)"
+        case "${v}" in ''|*[!0-9]*) ;; *) SEN_BM_SENTINEL_PORT="${v}" ;; esac
+        name="$(awk '{
+            for (i = 1; i <= NF; i++) { gsub(/\r/, "", $i); gsub(/"/, "", $i) }
+            if ($1 == "sentinel" && $2 == "monitor" && $3 != "") { print $3; exit }
+        }' "${SEN_BM_SENTINEL_CONF}" 2>/dev/null || true)"
+        [ -n "${name}" ] && SEN_BM_MASTER_NAME="${name}"
+    fi
+}
+
+# ---------- 裸机 /etc/redis 哨兵布局工具（兼容 deploy-node.sh 产物） ----------
+conf_requirepass() {  # $1=配置文件；读取 requirepass 并去掉 CONFIG REWRITE/Sentinel 写入的引号
+    [ -f "$1" ] || return 0
+    awk '{
+        for (i = 1; i <= NF; i++) { gsub(/\r/, "", $i); gsub(/"/, "", $i) }
+        if ($1 == "requirepass" && $2 != "") { print $2; exit }
+    }' "$1" 2>/dev/null || true
+}
+
+bm_redis_password() {
+    conf_requirepass "${SEN_BM_REDIS_CONF}"
+}
+
+bm_sentinel_own_password() {
+    conf_requirepass "${SEN_BM_SENTINEL_CONF}"
+}
+
+bm_sentinel_auth_pass() {
+    [ -f "${SEN_BM_SENTINEL_CONF}" ] || return 0
+    awk -v name="${SEN_BM_MASTER_NAME}" '{
+        for (i = 1; i <= NF; i++) { gsub(/\r/, "", $i); gsub(/"/, "", $i) }
+        if ($1 == "sentinel" && $2 == "auth-pass" && $3 == name && $4 != "") { print $4; exit }
+    }' "${SEN_BM_SENTINEL_CONF}" 2>/dev/null || true
+}
+
+bm_cli_out() {  # host port pass [redis-cli 参数...]；仅返回 stdout（已去 CR）
+    local host="$1" port="$2" pass="$3"
+    shift 3
+    local args=(-h "${host}" -p "${port}" --no-auth-warning)
+    [ -n "${pass}" ] && args+=(-a "${pass}")
+    "${SEN_BM_CLI}" "${args[@]}" "$@" 2>/dev/null | tr -d '\r'
+}
+
+bm_cli_run() {  # host port pass [redis-cli 参数...]；返回 stdout+stderr（用于写命令判断 OK/ERR，已去 CR）
+    local host="$1" port="$2" pass="$3"
+    shift 3
+    local args=(-h "${host}" -p "${port}" --no-auth-warning)
+    [ -n "${pass}" ] && args+=(-a "${pass}")
+    "${SEN_BM_CLI}" "${args[@]}" "$@" 2>&1 | tr -d '\r'
+}
+
+bm_wait_local_ping() {  # $1=密码 $2=最长秒数
+    local pass="$1" max="${2:-30}" i out
+    for i in $(seq 1 "${max}"); do
+        out="$(bm_cli_out 127.0.0.1 "${SEN_BM_REDIS_PORT}" "${pass}" ping 2>/dev/null || true)"
+        if [ "${out}" = "PONG" ]; then return 0; fi
+        sleep 1
+    done
+    return 1
+}
+
+bm_wait_sentinel_ping() {  # $1=哨兵 requirepass（可空） $2=最长秒数
+    local pass="$1" max="${2:-30}" i out
+    for i in $(seq 1 "${max}"); do
+        out="$(bm_cli_out 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "${pass}" ping 2>/dev/null || true)"
+        if [ "${out}" = "PONG" ]; then return 0; fi
+        sleep 1
+    done
+    return 1
 }
 
 detect_standalone_layout() {
@@ -217,6 +327,10 @@ dc_saved_password() {
 }
 
 sen_saved_password() {
+    if [ "${SEN_LAYOUT}" = "etc-redis" ]; then
+        bm_redis_password
+        return 0
+    fi
     local f pw=""
     for f in "${SEN_DIR}/conf/master.conf" "${SEN_DIR}/conf/replica1.conf" "${SEN_DIR}/conf/replica2.conf"; do
         if [ -f "${f}" ]; then
@@ -341,23 +455,38 @@ Redis 一键运维脚本 manage.sh
   - cluster-binary（裸机二进制集群）同样支持 show-password / change-password / reset-password，
     由 05-cluster-binary/manage-local.sh 在本机执行（三台节点需依次执行相同操作）
   - standalone 自动识别 middleware-deploy 布局（/usr/local/redis/etc）与
-    redis-docker-build 扁平安装布局（/etc/redis/redis.conf，兼容其 install.sh 产物包）
+    redis-docker-build 扁平安装布局（/etc/redis/redis.conf，兼容其 install.sh 产物包）；
+    若同时存在 /etc/redis/sentinel.conf，standalone change/reset-password 会拒绝执行
+  - sentinel 自动识别 03-sentinel Docker Compose 布局与 redis-docker-build 裸机生产布局
+    （/etc/redis/redis.conf + /etc/redis/sentinel.conf，systemd 单元 redis/redis-sentinel）；
+    裸机布局支持 show-password/status/verify/start/stop/restart/change-password/reset-password，
+    show-password 分别显示数据节点密码、哨兵 auth-pass 与哨兵自身 requirepass；
+    change-password/reset-password 必须由三台显式传入同一新密码，且必须先在三台执行
+    systemctl stop redis-sentinel（脚本会检查本机及 known-sentinel 对端端口，未全停会拒绝），
+    本机将更新 redis.conf（requirepass/masterauth）与 sentinel.conf（requirepass/auth-pass），
+    备份 *.bak-时间戳 后重启 redis.service（哨兵保持停止）；三台全部完成后逐台执行
+    systemctl start redis-sentinel，再在任意节点执行 ./manage.sh sentinel verify；
+    裸机布局的 deploy/upgrade/backup/failover 仍由原产物包 deploy-node.sh 或手工执行
 
 特殊参数：
   sentinel failover        无参数：哨兵对 mymaster 发起切换并验证新主
   cluster failover <端口>  端口取 7000-7005：指定主节点的从库执行 cluster failover 接管
   cluster deploy [IP]      多网卡机器建议显式传入宿主机 IP
   upgrade <版本>           版本号格式 X.Y 或 X.Y.Z（docker 形态即镜像 tag）
-  change-password [新密码] 省略新密码则随机生成；旧密码无法认证时请改用 reset-password
+  change-password [新密码] 省略新密码则随机生成（裸机哨兵布局必须显式传入同一新密码）；
+                           旧密码无法认证时请改用 reset-password
   reset-password [新密码]  不校验旧密码；重写配置并重启服务/容器，可用 -y 免确认
+                           （裸机哨兵布局需先停三台哨兵并显式传入同一新密码）
 
 示例：
   ./manage.sh cluster deploy                    # 一键部署 3 主 3 从集群（随机密码）
   REDIS_PASS='Str0ngPass_2026' ./manage.sh cluster deploy 192.168.1.100  # 指定密码部署
   ./manage.sh standalone show-password          # 查看当前密码
   ./manage.sh cluster change-password 'NewPass_2026' -y  # 集群在线修改密码
-  ./manage.sh sentinel reset-password -y        # 忘记密码时重置为随机密码并重启
-  ./manage.sh sentinel failover                 # 哨兵手动切换（交互确认）
+  ./manage.sh sentinel reset-password -y        # 忘记密码时重置为随机密码并重启（Docker）
+  ./manage.sh sentinel change-password 'NewPass_2026' -y  # 裸机哨兵：先停三台哨兵，三台执行相同新密码
+  ./manage.sh sentinel start                    # 裸机哨兵：启动本机 redis 与 redis-sentinel
+  ./manage.sh sentinel failover                 # 哨兵手动切换（交互确认，Docker 布局）
   ./manage.sh cluster failover 7000 -y          # 让 7000 主节点的从库接管（免确认）
   ./manage.sh <形态> backup /data/bak          # 备份到指定目录（如 cluster backup /data/bak）
   ./manage.sh cluster upgrade 8.12.2 -y         # 集群滚动升级到 redis:8.12.2
@@ -368,6 +497,9 @@ EOF
 
 # ============================ deploy：从零一键部署 ============================
 cmd_deploy() {
+    if [ "${FORM}" = "sentinel" ] && [ "${SEN_LAYOUT}" = "etc-redis" ]; then
+        error "检测到已有 /etc/redis 裸机哨兵部署；不通过 manage.sh 覆盖部署，请使用 redis-docker-build 产物包内的 deploy-node.sh（或从零部署请先卸载旧实例）"
+    fi
     case "${FORM}" in
         standalone)
             assert_root
@@ -423,22 +555,26 @@ cmd_status() {
             ok "docker 状态正常：容器在运行且 ping PONG"
             ;;
         sentinel)
-            assert_docker
-            local mhost mport addr
-            addr="$(sentinel_addr)"
-            mhost="$(echo "${addr}" | sed -n '1p')"
-            mport="$(echo "${addr}" | sed -n '2p')"
-            if [ -n "${mhost}" ]; then
-                echo "  哨兵视角当前主节点：${mhost}:${mport}"
-                info "当前主库 info replication："
-                docker exec "${mhost}" redis-cli -a "${REDIS_PASS}" --no-auth-warning \
-                    info replication 2>/dev/null | tr -d '\r' | grep -E '^(role|connected_slaves|slave[0-9]+|master_)' || true
+            if [ "${SEN_LAYOUT}" = "etc-redis" ]; then
+                bm_status
             else
-                error "无法从哨兵获取主节点地址（redis-sentinel1 是否运行？）"
+                assert_docker
+                local mhost mport addr
+                addr="$(sentinel_addr)"
+                mhost="$(echo "${addr}" | sed -n '1p')"
+                mport="$(echo "${addr}" | sed -n '2p')"
+                if [ -n "${mhost}" ]; then
+                    echo "  哨兵视角当前主节点：${mhost}:${mport}"
+                    info "当前主库 info replication："
+                    docker exec "${mhost}" redis-cli -a "${REDIS_PASS}" --no-auth-warning \
+                        info replication 2>/dev/null | tr -d '\r' | grep -E '^(role|connected_slaves|slave[0-9]+|master_)' || true
+                else
+                    error "无法从哨兵获取主节点地址（redis-sentinel1 是否运行？）"
+                fi
+                info "哨兵1 视角：sentinel master ${MASTER_NAME}"
+                docker exec redis-sentinel1 redis-cli -p 26379 sentinel master "${MASTER_NAME}" 2>/dev/null | tr -d '\r'
+                ok "sentinel 状态输出完毕（关注 role:master、connected_slaves:2、num-slaves:2）"
             fi
-            info "哨兵1 视角：sentinel master ${MASTER_NAME}"
-            docker exec redis-sentinel1 redis-cli -p 26379 sentinel master "${MASTER_NAME}" 2>/dev/null | tr -d '\r'
-            ok "sentinel 状态输出完毕（关注 role:master、connected_slaves:2、num-slaves:2）"
             ;;
         cluster)
             assert_docker
@@ -477,10 +613,14 @@ cmd_svc() {
             ok "docker ${ACTION} 完成"
             ;;
         sentinel)
-            assert_docker
-            info "03-sentinel：docker compose ${ACTION}（全部 6 个容器）..."
-            compose "${SEN_DIR}" "${ACTION}" || error "docker compose ${ACTION} 失败：若容器尚未创建，请先执行 ./manage.sh sentinel deploy"
-            ok "sentinel ${ACTION} 完成"
+            if [ "${SEN_LAYOUT}" = "etc-redis" ]; then
+                bm_svc
+            else
+                assert_docker
+                info "03-sentinel：docker compose ${ACTION}（全部 6 个容器）..."
+                compose "${SEN_DIR}" "${ACTION}" || error "docker compose ${ACTION} 失败：若容器尚未创建，请先执行 ./manage.sh sentinel deploy"
+                ok "sentinel ${ACTION} 完成"
+            fi
             ;;
         cluster)
             assert_docker
@@ -502,6 +642,9 @@ sa_change_password() {
     assert_root
     [ -x "${SA_CLI}" ] || error "未找到 ${SA_CLI}，请先执行 ./manage.sh standalone deploy"
     [ -f "${SA_CONF_FILE}" ] || error "未检测到 ${SA_CONF_FILE}，请先执行 ./manage.sh standalone deploy"
+    if [ "${SA_LAYOUT}" = "etc-redis" ] && [ -f "/etc/redis/sentinel.conf" ]; then
+        error "检测到 /etc/redis/sentinel.conf：本机是主从+哨兵部署而非独立 standalone；请先停三台哨兵后使用 ./manage.sh sentinel change-password '<新密码>'（三台需相同新密码）"
+    fi
     old="${REDIS_PASS:-$(sa_saved_password)}"
     [ -n "${old}" ] || error "未找到当前密码；请使用 ./manage.sh standalone reset-password 重置"
     p="$(sa_ping_pass "${old}")"
@@ -522,6 +665,9 @@ sa_reset_password() {
     local new="$1" i p
     assert_root
     [ -f "${SA_CONF_FILE}" ] || error "未检测到 ${SA_CONF_FILE}，请先执行 ./manage.sh standalone deploy"
+    if [ "${SA_LAYOUT}" = "etc-redis" ] && [ -f "/etc/redis/sentinel.conf" ]; then
+        error "检测到 /etc/redis/sentinel.conf：本机是主从+哨兵部署而非独立 standalone；请先停三台哨兵后使用 ./manage.sh sentinel reset-password '<新密码>'（三台需相同新密码）"
+    fi
     set_conf_line "${SA_CONF_FILE}" '^[[:space:]]*requirepass[[:space:]]' "requirepass ${new}"
     write_env_file "${SA_ENV_FILE}" "${new}"
     info "重启 redis 服务使新密码生效..."
@@ -672,6 +818,251 @@ sen_reset_password() {
     echo "  已同步写入：${SEN_DIR}/conf/master.conf、replica1/2.conf、sentinel1/2/3.conf"
 }
 
+# ---------- 裸机 /etc/redis 主从+哨兵布局（redis-docker-build deploy-node.sh） ----------
+bm_show_password() {
+    assert_root_bm
+    local dpw apw spw
+    dpw="$(bm_redis_password)"
+    apw="$(bm_sentinel_auth_pass)"
+    spw="$(bm_sentinel_own_password)"
+    if [ -z "${dpw}" ] && [ -z "${apw}" ] && [ -z "${spw}" ]; then
+        error "未找到已保存的 Redis 密码：未检测到可读的 ${SEN_BM_REDIS_CONF} / ${SEN_BM_SENTINEL_CONF}（sentinel 裸机布局是否已部署？）"
+    fi
+    echo "=============================================================="
+    echo "形态：sentinel（裸机 /etc/redis 布局）"
+    echo "密码：${dpw:-未找到}（数据节点 requirepass + masterauth）"
+    echo "  来源：${SEN_BM_REDIS_CONF}"
+    echo "哨兵 auth-pass（哨兵连接数据节点）：${apw:-未找到}"
+    echo "哨兵 requirepass（客户端连接哨兵自身）：${spw:-未找到}"
+    echo "  来源：${SEN_BM_SENTINEL_CONF}"
+    if [ -n "${REDIS_PASS}" ] && [ "${REDIS_PASS}" != "${dpw}" ]; then
+        echo "提示：当前环境变量 REDIS_PASS 与保存值不同，实际操作优先使用环境变量"
+    fi
+    echo "=============================================================="
+}
+
+bm_status() {
+    assert_root_bm
+    [ -x "${SEN_BM_CLI}" ] || error "未找到 ${SEN_BM_CLI}，请确认已按 deploy-node.sh 安装 Redis 二进制"
+    local act_r act_s dpw sp p sping mname addr mhost mport sm fl ns nos mp rinfo role link
+    dpw="${REDIS_PASS:-$(bm_redis_password)}"
+    sp="$(bm_sentinel_own_password)"
+    act_r="$(systemctl is-active "${SEN_BM_REDIS_SERVICE}" 2>/dev/null || true)"
+    act_s="$(systemctl is-active "${SEN_BM_SENTINEL_SERVICE}" 2>/dev/null || true)"
+    echo "  systemctl is-active ${SEN_BM_REDIS_SERVICE}（本机数据节点）→ ${act_r:-unknown}"
+    echo "  systemctl is-active ${SEN_BM_SENTINEL_SERVICE}（本机哨兵）→ ${act_s:-unknown}"
+    p="$(bm_cli_out 127.0.0.1 "${SEN_BM_REDIS_PORT}" "${dpw}" ping 2>/dev/null || true)"
+    echo "  本机数据节点 redis-cli ping → ${p:-FAIL}"
+    if [ "${p}" = "PONG" ]; then
+        rinfo="$(bm_cli_out 127.0.0.1 "${SEN_BM_REDIS_PORT}" "${dpw}" --raw info replication 2>/dev/null || true)"
+        role="$(echo "${rinfo}" | awk -F: '/^role:/{print $2}')"
+        link="$(echo "${rinfo}" | awk -F: '/^master_link_status:/{print $2}')"
+        echo "  本机数据节点角色 → ${role:-未知}${link:+（master_link_status=${link}）}"
+    fi
+    sping="$(bm_cli_out 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "${sp}" ping 2>/dev/null || true)"
+    echo "  本机哨兵 redis-cli ping → ${sping:-FAIL}"
+    if [ "${sping}" = "PONG" ]; then
+        mname="${SEN_BM_MASTER_NAME}"
+        addr="$(bm_cli_out 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "${sp}" --raw sentinel get-master-addr-by-name "${mname}" 2>/dev/null || true)"
+        mhost="$(echo "${addr}" | sed -n '1p')"
+        mport="$(echo "${addr}" | sed -n '2p')"
+        echo "  哨兵视角当前主节点 → ${mhost:-未知}:${mport:-未知}"
+        sm="$(bm_cli_out 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "${sp}" --raw sentinel master "${mname}" 2>/dev/null || true)"
+        fl="$(sm_val "${sm}" flags)"
+        ns="$(sm_val "${sm}" num-slaves)"
+        nos="$(sm_val "${sm}" num-other-sentinels)"
+        echo "  sentinel master ${mname}：flags=${fl:-未知} num-slaves=${ns:-未知} num-other-sentinels=${nos:-未知}"
+        if [ -n "${mhost}" ] && [ -n "${mport}" ]; then
+            mp="$(bm_cli_out "${mhost}" "${mport}" "${dpw}" ping 2>/dev/null || true)"
+            echo "  当前主库（${mhost}:${mport}）ping → ${mp:-FAIL}"
+        fi
+    fi
+    [ "${act_r}" = "active" ] || error "redis 服务非 active（当前：${act_r:-unknown}）"
+    [ "${p}" = "PONG" ] || error "本机数据节点 redis-cli ping 未返回 PONG（密码不匹配或服务未就绪？）"
+    [ "${act_s}" = "active" ] || error "redis-sentinel 服务非 active（当前：${act_s:-unknown}；密码维护期间已停止时属预期，三台完成后请启动）"
+    [ "${sping}" = "PONG" ] || error "本机哨兵 redis-cli ping 未返回 PONG（哨兵 requirepass 不匹配或服务未就绪？）"
+    ok "sentinel（etc-redis）状态正常：数据节点 active+PONG，哨兵 active+PONG"
+}
+
+bm_svc() {
+    assert_root_bm
+    local sp
+    sp="$(bm_sentinel_own_password)"
+    case "${ACTION}" in
+        start)
+            info "systemctl start ${SEN_BM_REDIS_SERVICE} ..."
+            systemctl start "${SEN_BM_REDIS_SERVICE}" || error "systemctl start ${SEN_BM_REDIS_SERVICE} 失败"
+            bm_wait_local_ping "${REDIS_PASS}" 30 \
+                || error "数据节点启动后 30 秒内未返回 PONG，请排查 journalctl -u ${SEN_BM_REDIS_SERVICE}"
+            sp="$(bm_sentinel_own_password)"
+            info "systemctl start ${SEN_BM_SENTINEL_SERVICE} ..."
+            systemctl start "${SEN_BM_SENTINEL_SERVICE}" || error "systemctl start ${SEN_BM_SENTINEL_SERVICE} 失败"
+            bm_wait_sentinel_ping "${sp}" 30 \
+                || error "哨兵启动后 30 秒内未返回 PONG，请排查 journalctl -u ${SEN_BM_SENTINEL_SERVICE}"
+            ;;
+        stop)
+            info "systemctl stop ${SEN_BM_SENTINEL_SERVICE} ..."
+            systemctl stop "${SEN_BM_SENTINEL_SERVICE}" || error "systemctl stop ${SEN_BM_SENTINEL_SERVICE} 失败"
+            info "systemctl stop ${SEN_BM_REDIS_SERVICE} ..."
+            systemctl stop "${SEN_BM_REDIS_SERVICE}" || error "systemctl stop ${SEN_BM_REDIS_SERVICE} 失败"
+            ;;
+        restart)
+            info "systemctl restart ${SEN_BM_REDIS_SERVICE} ..."
+            systemctl restart "${SEN_BM_REDIS_SERVICE}" || error "systemctl restart ${SEN_BM_REDIS_SERVICE} 失败"
+            bm_wait_local_ping "${REDIS_PASS}" 30 \
+                || error "数据节点重启后 30 秒内未返回 PONG，请排查 journalctl -u ${SEN_BM_REDIS_SERVICE}"
+            sp="$(bm_sentinel_own_password)"
+            info "systemctl restart ${SEN_BM_SENTINEL_SERVICE} ..."
+            systemctl restart "${SEN_BM_SENTINEL_SERVICE}" || error "systemctl restart ${SEN_BM_SENTINEL_SERVICE} 失败"
+            bm_wait_sentinel_ping "${sp}" 30 \
+                || error "哨兵重启后 30 秒内未返回 PONG，请排查 journalctl -u ${SEN_BM_SENTINEL_SERVICE}"
+            ;;
+    esac
+    sleep 1
+    echo "  当前状态：${SEN_BM_REDIS_SERVICE}=$(systemctl is-active "${SEN_BM_REDIS_SERVICE}" 2>/dev/null || true) ${SEN_BM_SENTINEL_SERVICE}=$(systemctl is-active "${SEN_BM_SENTINEL_SERVICE}" 2>/dev/null || true)"
+    ok "sentinel（etc-redis）${ACTION} 完成"
+}
+
+bm_check_sentinels_stopped() {
+    # 改密前强制要求三台哨兵全部停止：先查本机 unit，再探测本机 sentinel.conf 中
+    # known-sentinel 记录的对端哨兵端口，避免密码切换窗口内触发误切换。
+    local act ip port peers=0
+    act="$(systemctl is-active "${SEN_BM_SENTINEL_SERVICE}" 2>/dev/null || true)"
+    case "${act}" in
+        active|activating|reloading)
+            error "本机哨兵 ${SEN_BM_SENTINEL_SERVICE} 仍为 ${act}；请先在三台都执行 systemctl stop ${SEN_BM_SENTINEL_SERVICE} 后再修改密码（避免密码切换期间触发误切换）"
+            ;;
+    esac
+    [ -f "${SEN_BM_SENTINEL_CONF}" ] || return 0
+    while read -r ip port; do
+        [ -n "${ip}" ] || continue
+        peers=$((peers + 1))
+        if command -v timeout >/dev/null 2>&1; then
+            if timeout 2 bash -c "exec 3<>/dev/tcp/${ip}/${port}" >/dev/null 2>&1; then
+                error "检测到远端哨兵 ${ip}:${port} 端口仍可连接（哨兵未全部停止）；请先在三台都执行 systemctl stop ${SEN_BM_SENTINEL_SERVICE} 后再修改密码"
+            fi
+        fi
+    done < <(awk -v name="${SEN_BM_MASTER_NAME}" '{
+        for (i = 1; i <= NF; i++) { gsub(/\r/, "", $i); gsub(/"/, "", $i) }
+        if ($1 == "sentinel" && $2 == "known-sentinel" && $3 == name && $4 != "" && $5 != "") print $4, $5
+    }' "${SEN_BM_SENTINEL_CONF}" 2>/dev/null | sort -u)
+    if [ "${peers}" -eq 0 ]; then
+        echo "[WARN] 未在 ${SEN_BM_SENTINEL_CONF} 找到 known-sentinel 对端记录，无法自动探测远端哨兵端口；请确认三台 redis-sentinel 均已停止" >&2
+    fi
+    if ! command -v timeout >/dev/null 2>&1; then
+        echo "[WARN] 未找到 timeout 命令，跳过对端哨兵端口探测；请确认三台 redis-sentinel 均已停止" >&2
+    fi
+}
+
+bm_backup_conf_files() {
+    local ts f
+    ts="$(date +%Y%m%d%H%M%S)"
+    for f in "${SEN_BM_REDIS_CONF}" "${SEN_BM_SENTINEL_CONF}"; do
+        [ -f "${f}" ] || continue
+        cp -a "${f}" "${f}.bak-${ts}" || error "备份 ${f} 失败"
+        chmod 0600 "${f}.bak-${ts}" 2>/dev/null || true
+        echo "  已备份：${f}.bak-${ts}"
+    done
+}
+
+bm_apply_local_password() {  # $1=新密码 $2=change|reset
+    local new="$1" mode="$2" old p i act_s
+    assert_root_bm
+    [ -x "${SEN_BM_CLI}" ] || error "未找到 ${SEN_BM_CLI}，请确认已按 deploy-node.sh 安装"
+    [ -f "${SEN_BM_REDIS_CONF}" ] || error "未检测到 ${SEN_BM_REDIS_CONF}"
+    [ -f "${SEN_BM_SENTINEL_CONF}" ] || error "未检测到 ${SEN_BM_SENTINEL_CONF}"
+    bm_check_sentinels_stopped
+    if [ "${mode}" = "change" ]; then
+        old="${REDIS_PASS:-$(bm_redis_password)}"
+        [ -n "${old}" ] || error "未找到当前数据节点密码；如已忘记请使用 ./manage.sh sentinel reset-password"
+        p="$(bm_cli_out 127.0.0.1 "${SEN_BM_REDIS_PORT}" "${old}" ping 2>/dev/null || true)"
+        [ "${p}" = "PONG" ] || error "当前密码无法认证本机数据节点（可用 ./manage.sh sentinel reset-password 重置；本机 Redis 是否在运行？）"
+    fi
+    info "备份本机配置文件（保留属主/权限）..."
+    bm_backup_conf_files
+    info "更新 ${SEN_BM_REDIS_CONF}（requirepass/masterauth）..."
+    set_conf_line "${SEN_BM_REDIS_CONF}" '^[[:space:]]*requirepass[[:space:]]' "requirepass ${new}"
+    set_conf_line "${SEN_BM_REDIS_CONF}" '^[[:space:]]*masterauth[[:space:]]' "masterauth ${new}"
+    info "更新 ${SEN_BM_SENTINEL_CONF}（requirepass/sentinel auth-pass）..."
+    set_conf_line "${SEN_BM_SENTINEL_CONF}" '^[[:space:]]*requirepass[[:space:]]' "requirepass \"${new}\""
+    set_conf_line "${SEN_BM_SENTINEL_CONF}" \
+        "^[[:space:]]*sentinel[[:space:]]+auth-pass[[:space:]]+\"?${SEN_BM_MASTER_NAME}\"?[[:space:]]" \
+        "sentinel auth-pass ${SEN_BM_MASTER_NAME} ${new}"
+    info "重启本机数据节点 ${SEN_BM_REDIS_SERVICE}（哨兵保持停止，待三台都完成后再启动哨兵）..."
+    systemctl restart "${SEN_BM_REDIS_SERVICE}" \
+        || error "systemctl restart ${SEN_BM_REDIS_SERVICE} 失败，请排查 journalctl -u ${SEN_BM_REDIS_SERVICE}"
+    for i in $(seq 1 30); do
+        p="$(bm_cli_out 127.0.0.1 "${SEN_BM_REDIS_PORT}" "${new}" ping 2>/dev/null || true)"
+        if [ "${p}" = "PONG" ]; then break; fi
+        sleep 1
+    done
+    [ "${p}" = "PONG" ] || error "修改后数据节点未在 30 秒内以新密码返回 PONG，请排查 journalctl -u ${SEN_BM_REDIS_SERVICE}"
+    act_s="$(systemctl is-active "${SEN_BM_SENTINEL_SERVICE}" 2>/dev/null || true)"
+    case "${act_s}" in
+        active|activating|reloading)
+            error "数据节点已切换新密码，但检测到本机哨兵处于 ${act_s}；请立即在三台停止哨兵，待三台数据节点全部完成后统一启动哨兵"
+            ;;
+    esac
+    REDIS_PASS="${new}"
+    ok "sentinel（etc-redis）本机密码已修改并重启生效（${mode}）"
+    echo "  新密码：${new}"
+    echo "  已更新：${SEN_BM_REDIS_CONF}（requirepass/masterauth）、${SEN_BM_SENTINEL_CONF}（requirepass/auth-pass）"
+    echo "  哨兵 ${SEN_BM_SENTINEL_SERVICE} 保持停止；必须等三台节点都用相同新密码执行完成后，再逐台启动：systemctl start ${SEN_BM_SENTINEL_SERVICE}"
+    echo "  三台启动哨兵后，在任意节点执行：./manage.sh sentinel verify"
+}
+
+bm_change_password() {
+    bm_apply_local_password "$1" change
+}
+
+bm_reset_password() {
+    bm_apply_local_password "$1" reset
+}
+
+bm_verify_assertions() {
+    local act_r act_s dpw sp p sping sm ns nos fl addr mhost mport mp mrole mslaves
+    dpw="${REDIS_PASS:-$(bm_redis_password)}"
+    sp="$(bm_sentinel_own_password)"
+    act_r="$(systemctl is-active "${SEN_BM_REDIS_SERVICE}" 2>/dev/null || echo inactive)"
+    assert_eq "active" "${act_r}" "redis.service 为 active"
+    p="$(bm_cli_out 127.0.0.1 "${SEN_BM_REDIS_PORT}" "${dpw}" ping 2>/dev/null || echo FAIL)"
+    assert_eq "PONG" "${p}" "本机数据节点 ping 返回 PONG"
+    act_s="$(systemctl is-active "${SEN_BM_SENTINEL_SERVICE}" 2>/dev/null || echo inactive)"
+    assert_eq "active" "${act_s}" "redis-sentinel.service 为 active"
+    sping="$(bm_cli_out 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "${sp}" ping 2>/dev/null || echo FAIL)"
+    assert_eq "PONG" "${sping}" "本机哨兵 ping 返回 PONG"
+    sm="$(bm_cli_out 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "${sp}" --raw sentinel master "${SEN_BM_MASTER_NAME}" 2>/dev/null || true)"
+    [ -n "${sm}" ] || error "无法获取 sentinel master ${SEN_BM_MASTER_NAME} 输出"
+    ns="$(sm_val "${sm}" num-slaves)"
+    nos="$(sm_val "${sm}" num-other-sentinels)"
+    fl="$(sm_val "${sm}" flags)"
+    assert_eq "2" "${ns:-}" "哨兵视角 num-slaves = 2"
+    assert_eq "2" "${nos:-}" "哨兵视角 num-other-sentinels = 2"
+    case ",${fl:-}," in
+        *,master,*) echo "[PASS] 哨兵 flags 含 master（${fl}）" ;;
+        *) echo "[FAIL] 哨兵 flags 不含 master（${fl:-空}）"; FAILED=$((FAILED + 1)) ;;
+    esac
+    addr="$(bm_cli_out 127.0.0.1 "${SEN_BM_SENTINEL_PORT}" "${sp}" --raw sentinel get-master-addr-by-name "${SEN_BM_MASTER_NAME}" 2>/dev/null || true)"
+    mhost="$(echo "${addr}" | sed -n '1p')"
+    mport="$(echo "${addr}" | sed -n '2p')"
+    if [ -n "${mhost}" ] && [ -n "${mport}" ]; then
+        mp="$(bm_cli_out "${mhost}" "${mport}" "${dpw}" ping 2>/dev/null || echo FAIL)"
+    else
+        mp="FAIL"
+    fi
+    assert_eq "PONG" "${mp}" "当前主库（${mhost:-未知}:${mport:-未知}）ping 返回 PONG"
+    if [ -n "${mhost}" ] && [ -n "${mport}" ]; then
+        local minfo
+        minfo="$(bm_cli_out "${mhost}" "${mport}" "${dpw}" --raw info replication 2>/dev/null || true)"
+        mrole="$(echo "${minfo}" | awk -F: '/^role:/{print $2}')"
+        mslaves="$(echo "${minfo}" | awk -F: '/^connected_slaves:/{print $2}')"
+    else
+        mrole=""; mslaves=""
+    fi
+    assert_eq "master" "${mrole:-}" "主库 role = master"
+    assert_eq "2" "${mslaves:-}" "主库 connected_slaves = 2"
+}
+
 clu_conf_files_exist() {
     local n
     for n in 1 2 3 4 5 6; do
@@ -753,6 +1144,10 @@ clu_reset_password() {
 }
 
 cmd_show_password() {
+    if [ "${FORM}" = "sentinel" ] && [ "${SEN_LAYOUT}" = "etc-redis" ]; then
+        bm_show_password
+        return 0
+    fi
     local pw="" src=""
     case "${FORM}" in
         standalone)
@@ -785,6 +1180,9 @@ cmd_show_password() {
     echo "形态：${FORM}"
     echo "密码：${pw}"
     echo "来源：${src}"
+    if [ "${FORM}" = "standalone" ] && [ "${SA_LAYOUT}" = "etc-redis" ] && [ -f "/etc/redis/sentinel.conf" ]; then
+        echo "提示：检测到 /etc/redis/sentinel.conf（主从+哨兵部署）；改密/重置请用 ./manage.sh sentinel change-password/reset-password，勿用 standalone 改密。"
+    fi
     if [ -n "${REDIS_PASS}" ] && [ "${REDIS_PASS}" != "${pw}" ]; then
         echo "提示：当前环境变量 REDIS_PASS 与保存值不同，实际操作优先使用环境变量"
     fi
@@ -793,7 +1191,16 @@ cmd_show_password() {
 
 cmd_change_password() {
     local new
+    if [ "${FORM}" = "sentinel" ] && [ "${SEN_LAYOUT}" = "etc-redis" ] \
+        && [ -z "${PARAM1:-}" ] && [ -z "${REDIS_NEW_PASS:-}" ]; then
+        error "裸机主从+哨兵改密要求三台使用同一新密码，请显式传入：./manage.sh sentinel change-password '<新密码>' -y"
+    fi
     new="$(resolve_new_password "${PARAM1:-}")"
+    if [ "${FORM}" = "sentinel" ] && [ "${SEN_LAYOUT}" = "etc-redis" ]; then
+        confirm_or_exit "将修改本机 Redis + 哨兵密码：需先停止三台 redis-sentinel；本机会更新 /etc/redis/redis.conf 与 sentinel.conf 并重启 redis.service（哨兵保持停止），三台需执行相同新密码，客户端需同步更新"
+        bm_change_password "${new}"
+        return 0
+    fi
     confirm_or_exit "将修改 ${FORM} 的 Redis 访问密码（旧密码失效，客户端需同步更新）"
     case "${FORM}" in
         standalone) sa_change_password "${new}" ;;
@@ -805,7 +1212,16 @@ cmd_change_password() {
 
 cmd_reset_password() {
     local new
+    if [ "${FORM}" = "sentinel" ] && [ "${SEN_LAYOUT}" = "etc-redis" ] \
+        && [ -z "${PARAM1:-}" ] && [ -z "${REDIS_NEW_PASS:-}" ]; then
+        error "裸机主从+哨兵重置密码要求三台使用同一新密码，请显式传入：./manage.sh sentinel reset-password '<新密码>' -y"
+    fi
     new="$(resolve_new_password "${PARAM1:-}")"
+    if [ "${FORM}" = "sentinel" ] && [ "${SEN_LAYOUT}" = "etc-redis" ]; then
+        confirm_or_exit "将重置本机 Redis + 哨兵密码：需先停止三台 redis-sentinel；本机会重写 /etc/redis/redis.conf 与 sentinel.conf 并重启 redis.service（哨兵保持停止），三台需执行相同新密码"
+        bm_reset_password "${new}"
+        return 0
+    fi
     confirm_or_exit "将重置 ${FORM} 的 Redis 密码并重启服务/容器（重置期间连接中断）"
     case "${FORM}" in
         standalone) sa_reset_password "${new}" ;;
@@ -817,6 +1233,9 @@ cmd_reset_password() {
 
 # ============================ sentinel failover：哨兵手动切换 ============================
 cmd_sentinel_failover() {
+    if [ "${SEN_LAYOUT}" = "etc-redis" ]; then
+        error "裸机 /etc/redis 哨兵布局暂不支持 manage.sh sentinel failover；可手工执行：${SEN_BM_CLI} -p ${SEN_BM_SENTINEL_PORT} -a '<哨兵requirepass>' --no-auth-warning sentinel failover ${SEN_BM_MASTER_NAME}"
+    fi
     assert_docker
     confirm_or_exit "将触发哨兵手动故障转移（当前主会被降级为副本，可能出现秒级写中断）"
     local addr old_host old_port new_host="" new_port="" i
@@ -935,6 +1354,9 @@ cmd_backup() {
             echo "  恢复要点：docker compose stop redis 后，用 docker cp 将备份的 dump.rdb / appendonlydir 覆盖回容器 /data/，再 docker compose start redis。"
             ;;
         sentinel)
+            if [ "${SEN_LAYOUT}" = "etc-redis" ]; then
+                error "裸机 /etc/redis 哨兵布局暂不支持 manage.sh sentinel backup（数据目录在远端主库本机）；请在当前主库执行 redis-cli -a '<密码>' --no-auth-warning bgsave 后备份其数据目录（通常 /var/lib/redis/dump.rdb 与 appendonlydir/）"
+            fi
             assert_docker
             local mhost
             mhost="$(sentinel_addr | sed -n '1p')"
@@ -1106,7 +1528,10 @@ cmd_upgrade() {
     case "${FORM}" in
         standalone) upgrade_standalone "${ver}" ;;
         docker)     assert_docker; upgrade_docker "${ver}" ;;
-        sentinel)   assert_docker; upgrade_sentinel "${ver}" ;;
+        sentinel)   if [ "${SEN_LAYOUT}" = "etc-redis" ]; then
+                        error "检测到 /etc/redis 裸机哨兵布局（deploy-node.sh 产物），manage.sh 不支持其升级；请使用原产物包部署脚本升级"
+                    fi
+                    assert_docker; upgrade_sentinel "${ver}" ;;
         cluster)    assert_docker; upgrade_cluster "${ver}" ;;
     esac
 }
@@ -1131,21 +1556,25 @@ cmd_verify() {
             assert_eq "PONG" "$(docker exec redis-standalone redis-cli -a "${REDIS_PASS}" --no-auth-warning ping 2>/dev/null || echo FAIL)" "redis-cli ping 返回 PONG"
             ;;
         sentinel)
-            local SM ns nos fl mhost mp
-            SM="$(docker exec redis-sentinel1 redis-cli -p 26379 sentinel master "${MASTER_NAME}" 2>/dev/null | tr -d '\r' || true)"
-            [ -n "${SM}" ] || error "无法获取 sentinel master ${MASTER_NAME} 输出"
-            ns="$(sm_val "${SM}" num-slaves)"
-            nos="$(sm_val "${SM}" num-other-sentinels)"
-            fl="$(sm_val "${SM}" flags)"
-            assert_eq "2" "${ns:-}" "哨兵视角 num-slaves = 2"
-            assert_eq "2" "${nos:-}" "哨兵视角 num-other-sentinels = 2"
-            case ",${fl:-}," in
-                *,master,*) echo "[PASS] 哨兵 flags 含 master（${fl}）" ;;
-                *) echo "[FAIL] 哨兵 flags 不含 master（${fl:-空}）"; FAILED=$((FAILED + 1)) ;;
-            esac
-            mhost="$(sentinel_addr | sed -n '1p')"
-            mp="$(docker exec "${mhost:-redis-master}" redis-cli -a "${REDIS_PASS}" --no-auth-warning ping 2>/dev/null || echo FAIL)"
-            assert_eq "PONG" "${mp}" "当前主库（${mhost:-redis-master}）ping 返回 PONG"
+            if [ "${SEN_LAYOUT}" = "etc-redis" ]; then
+                bm_verify_assertions
+            else
+                local SM ns nos fl mhost mp
+                SM="$(docker exec redis-sentinel1 redis-cli -p 26379 sentinel master "${MASTER_NAME}" 2>/dev/null | tr -d '\r' || true)"
+                [ -n "${SM}" ] || error "无法获取 sentinel master ${MASTER_NAME} 输出"
+                ns="$(sm_val "${SM}" num-slaves)"
+                nos="$(sm_val "${SM}" num-other-sentinels)"
+                fl="$(sm_val "${SM}" flags)"
+                assert_eq "2" "${ns:-}" "哨兵视角 num-slaves = 2"
+                assert_eq "2" "${nos:-}" "哨兵视角 num-other-sentinels = 2"
+                case ",${fl:-}," in
+                    *,master,*) echo "[PASS] 哨兵 flags 含 master（${fl}）" ;;
+                    *) echo "[FAIL] 哨兵 flags 不含 master（${fl:-空}）"; FAILED=$((FAILED + 1)) ;;
+                esac
+                mhost="$(sentinel_addr | sed -n '1p')"
+                mp="$(docker exec "${mhost:-redis-master}" redis-cli -a "${REDIS_PASS}" --no-auth-warning ping 2>/dev/null || echo FAIL)"
+                assert_eq "PONG" "${mp}" "当前主库（${mhost:-redis-master}）ping 返回 PONG"
+            fi
             ;;
         cluster)
             local ci state sok kn nodes mcnt scnt
@@ -1198,6 +1627,18 @@ esac
 # standalone：探测实际安装布局（/usr/local/redis/etc 或兼容 /etc/redis）
 if [ "${FORM}" = "standalone" ]; then
     detect_standalone_layout
+fi
+
+# sentinel：探测 03-sentinel Docker Compose 布局或裸机 /etc/redis 布局
+if [ "${FORM}" = "sentinel" ]; then
+    detect_sentinel_layout
+fi
+if [ "${FORM}" = "sentinel" ] && [ "${SEN_LAYOUT}" = "etc-redis" ]; then
+    case "${ACTION}" in
+        show-password|status|verify|change-password|reset-password|start|stop|restart)
+            assert_root_bm
+            ;;
+    esac
 fi
 
 # 非部署/查看/重置动作：未显式指定 REDIS_PASS 时，自动读取对应形态保存的密码
