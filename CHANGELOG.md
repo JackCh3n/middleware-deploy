@@ -10,7 +10,8 @@
   - 部署默认生成 20 位随机密码并打印，支持 `REDIS_PASS` 环境变量指定；重复部署/升级沿用已有密码；
   - `redis/manage.sh` 新增 `show-password`（读取并显示当前密码）、`change-password [新密码]`（验证旧密码后修改；standalone/sentinel/cluster/cluster-binary 通过 `CONFIG SET` 在线生效，哨兵同步 `masterauth` 与全部哨兵 `auth-pass`；docker 单容器更新 `.env` 后重建）、`reset-password [新密码]`（忘记旧密码时不校验旧密码，重写配置/凭据并重启；省略新密码自动随机生成，支持 `-y` 免确认）；`cluster` 与 `cluster-binary` 均支持，裸机集群三台需依次执行相同操作/新密码；
   - `02-docker` 新增 `deploy.sh` 并生成 0600 `.env`（compose 通过 `--requirepass ${REDIS_PASS}` 注入，缺失 `.env` 拒绝启动）；`03-sentinel/deploy.sh` 与 `04-cluster/gen-configs.sh`/`create-cluster.sh` 生成随机或指定密码并写入 `conf/`；`05-cluster-binary/install-redis-node.sh` 首次安装自动生成随机密码并提示其余节点传入同一密码；
-  - 密码落盘到 0600 凭据文件/生成配置，`02-docker/.env`、`03-sentinel/conf/`、`04-cluster/conf/` 加入 `.gitignore`；Compose healthcheck 改为从挂载配置读取 `requirepass`；`01-standalone` 与 `05-cluster-binary` 的 systemd 单元移除写死的 `ExecStop` 密码/EnvironmentFile，改由 SIGTERM 优雅落盘。
+  - 密码落盘到 0600 凭据文件/生成配置，`02-docker/.env`、`03-sentinel/conf/`、`04-cluster/conf/` 加入 `.gitignore`；Compose healthcheck 改为从挂载配置读取 `requirepass`；`01-standalone` 与 `05-cluster-binary` 的 systemd 单元移除写死的 `ExecStop` 密码/EnvironmentFile，改由 SIGTERM 优雅落盘；
+  - `redis/manage.sh standalone` 自动探测安装布局：兼容 `redis-docker-build` 产物包的 `/etc/redis/redis.conf` + `/usr/local/bin/redis-cli` + `/var/lib/redis` 扁平布局（其密码查看/修改/重置与 status/verify/backup 可用，upgrade 明确拒绝并提示使用原包 `install.sh`）。
 - **新增 Kafka 方案（Apache Kafka 4.4.0，KRaft，无 ZooKeeper）**：
   - `kafka/01-standalone`（裸机单机）：CentOS/Ubuntu 双分支、systemd、本地包优先 + 内置 SHA256 校验；系统 Java 缺失或 < 17 时自动安装 Temurin JDK 21 到 `/opt/java/temurin-21`（离线包优先）；首次使用动态 quorum `kafka-storage.sh format --standalone`，已有 `meta.properties` 跳过格式化并保留数据；末尾自动验证版本 / metadata quorum / topic 创建-produce-consume-删除。
   - `kafka/02-docker`（Docker 单机）：`apache/kafka:4.4.0` 固定镜像，静态 voters（`1@localhost:9093`）与固定 `CLUSTER_ID`，卷 `kafka-data`，端口 9092，healthcheck 使用 `kafka-cluster.sh cluster-id`。

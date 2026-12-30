@@ -88,6 +88,8 @@ REDIS_PASS='Str0ngPass_2026' bash install-redis.sh
 
 脚本自动完成：解析密码（显式 `REDIS_PASS` > 已有安装沿用 > 随机生成）→ 装依赖（yum/apt 双分支）→ 下载编译 redis-8.12.2（仅核心）→ 安装到 /usr/local/redis → 创建无登录系统用户 redis → 部署 redis.conf、凭据文件 `/usr/local/redis/etc/redis.env`（0600）与 systemd 服务 → 启动并验证；安装结果会打印当前密码。
 
+> **兼容说明**：若机器使用 `redis-docker-build` 产物包的扁平安装布局（`install.sh` 安装到 `/etc/redis/redis.conf`、`/usr/local/bin/redis-cli`、数据目录 `/var/lib/redis`），`manage.sh standalone` 会自动识别并改用该布局；`show-password` / `change-password` / `reset-password` / `status` / `verify` / `backup` 均可用。`upgrade` 不支持跨布局，请用原产物包的 `install.sh` 升级。
+
 验证：
 
 ```bash

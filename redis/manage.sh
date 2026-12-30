@@ -29,6 +29,7 @@ SA_ENV_FILE="${SA_CONF_DIR}/redis.env"
 SA_DATA_DIR="${SA_INSTALL_DIR}/data"
 SA_SERVICE="redis"
 SA_PORT="6379"
+SA_LAYOUT="repo"                           # repo=01-standalone 安装布局；etc-redis=兼容 /etc/redis 扁平安装（redis-docker-build 产物包）
 # =============================================================================
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -135,6 +136,39 @@ resolve_new_password() {  # $1=命令行新密码（可空）；为空回退 RED
 env_val() {  # $1=key $2=file
     [ -f "$2" ] || return 0
     grep -E "^$1=" "$2" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' || true
+}
+
+detect_standalone_layout() {
+    # 优先 middleware-deploy 自身布局；若不存在则兼容 redis-docker-build 产物包
+    # 通过 install.sh 安装出的 /etc/redis/redis.conf + /usr/local/bin 布局。
+    if [ -f "/usr/local/redis/etc/redis.conf" ]; then
+        SA_LAYOUT="repo"
+    elif [ -f "/etc/redis/redis.conf" ]; then
+        SA_LAYOUT="etc-redis"
+        SA_CONF_DIR="/etc/redis"
+        SA_CONF_FILE="/etc/redis/redis.conf"
+        SA_ENV_FILE="/etc/redis/redis.env"
+        SA_DATA_DIR="/var/lib/redis"
+        if [ -x "/usr/local/bin/redis-cli" ]; then
+            SA_BIN="/usr/local/bin"
+            SA_CLI="/usr/local/bin/redis-cli"
+        else
+            SA_CLI="$(command -v redis-cli 2>/dev/null || echo /usr/local/bin/redis-cli)"
+            SA_BIN="$(dirname "${SA_CLI}")"
+        fi
+        # 数据目录以配置中的 dir 为准（仅采用绝对路径）
+        local d
+        d="$(awk '/^[[:space:]]*dir[[:space:]]/{print $2; exit}' "${SA_CONF_FILE}" 2>/dev/null | tr -d '\r' || true)"
+        case "${d}" in /*) SA_DATA_DIR="${d}" ;; esac
+    else
+        SA_LAYOUT="repo"
+    fi
+    # 若配置中显式指定了 port，则以配置端口为准（默认 6379）
+    if [ -f "${SA_CONF_FILE}" ]; then
+        local p
+        p="$(awk '/^[[:space:]]*port[[:space:]]/{print $2; exit}' "${SA_CONF_FILE}" 2>/dev/null | tr -d '\r' || true)"
+        case "${p}" in ''|*[!0-9]*) ;; *) SA_PORT="${p}" ;; esac
+    fi
 }
 
 set_conf_line() {  # $1=file $2=匹配行正则 $3=替换后的完整行（原地改写，保留 inode/属主/权限）
@@ -306,6 +340,8 @@ Redis 一键运维脚本 manage.sh
   - 密码仅支持字母/数字/._@%+=:,/-，长度至少 8 位
   - cluster-binary（裸机二进制集群）同样支持 show-password / change-password / reset-password，
     由 05-cluster-binary/manage-local.sh 在本机执行（三台节点需依次执行相同操作）
+  - standalone 自动识别 middleware-deploy 布局（/usr/local/redis/etc）与
+    redis-docker-build 扁平安装布局（/etc/redis/redis.conf，兼容其 install.sh 产物包）
 
 特殊参数：
   sentinel failover        无参数：哨兵对 mymaster 发起切换并验证新主
@@ -722,7 +758,11 @@ cmd_show_password() {
         standalone)
             assert_root
             pw="$(sa_saved_password)"
-            src="${SA_ENV_FILE} / ${SA_CONF_FILE}"
+            if [ -f "${SA_ENV_FILE}" ]; then
+                src="${SA_ENV_FILE} / ${SA_CONF_FILE}"
+            else
+                src="${SA_CONF_FILE}"
+            fi
             ;;
         docker)
             pw="$(dc_saved_password)"
@@ -737,6 +777,9 @@ cmd_show_password() {
             src="${CLU_DIR}/conf/node-*.conf"
             ;;
     esac
+    if [ "${FORM}" = "standalone" ] && [ -z "${pw}" ]; then
+        error "未找到已保存的 Redis 密码：未检测到 ${SA_CONF_FILE} 或 ${SA_ENV_FILE}（standalone 是否尚未部署？）"
+    fi
     [ -n "${pw}" ] || error "未找到已保存的 Redis 密码（${FORM} 是否尚未部署？）"
     echo "=============================================================="
     echo "形态：${FORM}"
@@ -925,6 +968,9 @@ cmd_backup() {
 upgrade_standalone() {
     local ver="$1"
     assert_root
+    if [ "${SA_LAYOUT}" = "etc-redis" ]; then
+        error "检测到 /etc/redis/redis.conf 扁平安装布局（redis-docker-build 产物包），不能使用 middleware-deploy 的 upgrade；请用原产物包的 install.sh 升级（会保留 /etc/redis/redis.conf）"
+    fi
     [ -d "${SA_CONF_DIR}" ] || error "未检测到已安装的 ${SA_INSTALL_DIR}，请先执行 ./manage.sh standalone deploy"
     local bdir="${ROOT_DIR}/backup-upgrade-$(date +%Y%m%d-%H%M%S)"
     info "升级前备份 ${SA_CONF_DIR} 与 ${SA_DATA_DIR} → ${bdir}"
@@ -1148,6 +1194,11 @@ case "${FORM}" in
     standalone|docker|sentinel|cluster) ;;
     *) usage; error "未知形态：${FORM}（可选 standalone|docker|sentinel|cluster|cluster-binary）" ;;
 esac
+
+# standalone：探测实际安装布局（/usr/local/redis/etc 或兼容 /etc/redis）
+if [ "${FORM}" = "standalone" ]; then
+    detect_standalone_layout
+fi
 
 # 非部署/查看/重置动作：未显式指定 REDIS_PASS 时，自动读取对应形态保存的密码
 if [ "${ACTION}" != "deploy" ] && [ "${ACTION}" != "show-password" ] && [ "${ACTION}" != "reset-password" ] && [ -z "${REDIS_PASS}" ]; then
